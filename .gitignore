@@ -60,3 +60,21 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# GQuota Monorepo & Local Secrets
+.DS_Store
+Config/Local.xcconfig
+*.xcodeproj/
+DerivedData/
+.swiftpm/
+
+# Relay & Local Worklogs (never commit)
+plans/
+worklogs/
+worklog.md
+plan.md
+spec.md
+REVIEW_*.md
+PLAN_*.md
+WORKLOG_*.md
+

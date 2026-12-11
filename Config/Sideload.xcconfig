@@ -1,0 +1,5 @@
+// Sideload.xcconfig - Self-signed / development track unlocking all Pro features
+#include "Base.xcconfig"
+
+SIDELOAD_UNLOCK_PRO = 1
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) SIDELOAD_UNLOCK_PRO

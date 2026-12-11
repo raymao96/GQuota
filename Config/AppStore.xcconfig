@@ -1,0 +1,4 @@
+// AppStore.xcconfig - App Store distribution track (StoreKit 2 gating enabled)
+#include "Base.xcconfig"
+
+SIDELOAD_UNLOCK_PRO = 0
