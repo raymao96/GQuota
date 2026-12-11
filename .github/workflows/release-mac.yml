@@ -1,0 +1,182 @@
+name: Release macOS DMG
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (SemVer, e.g. v1.0.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-mac-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and build number
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG_INPUT: ${{ inputs.version }}
+          EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$EVENT_RELEASE_TAG"
+          else
+            tag="$RELEASE_TAG_INPUT"
+          fi
+
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version tag '$tag'. Expected SemVer format vMAJOR.MINOR.PATCH (e.g. v1.0.1 or v1.0.1-beta.1)." >&2
+            exit 1
+          fi
+
+          marketing_version="${BASH_REMATCH[1]}"
+          build_number="$(git rev-list --count HEAD)"
+          asset_name="GQuota-${tag}-macOS.dmg"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "marketing_version=$marketing_version" >> "$GITHUB_OUTPUT"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Xcode project with XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Run GQuotaCore unit tests
+        run: swift test --package-path Packages/GQuotaCore
+
+      - name: Build universal GQuota.app (Sideload)
+        env:
+          MARKETING_VERSION: ${{ steps.meta.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          xcodebuild build \
+            -project GQuota.xcodeproj \
+            -scheme GQuotaMac \
+            -configuration Sideload \
+            -derivedDataPath DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Sign GQuota.app and verify universal architectures
+        run: |
+          mkdir -p dist
+          ditto DerivedData/Build/Products/Sideload/GQuota.app dist/GQuota.app
+
+          architectures="$(xcrun lipo -archs dist/GQuota.app/Contents/MacOS/GQuota)"
+          for required_arch in arm64 x86_64; do
+            if [[ " $architectures " != *" $required_arch "* ]]; then
+              echo "Missing $required_arch architecture (found: $architectures)" >&2
+              exit 1
+            fi
+          done
+
+          sed 's/\$(APP_GROUP_ID)/group.io.github.gquota.shared/g' Apps/GQuotaMacWidget/GQuotaMacWidget.entitlements > /tmp/widget.entitlements
+          sed 's/\$(APP_GROUP_ID)/group.io.github.gquota.shared/g' Apps/GQuotaMac/GQuotaMac.entitlements > /tmp/app.entitlements
+
+          codesign --force --sign - --entitlements /tmp/widget.entitlements dist/GQuota.app/Contents/PlugIns/GQuotaMacWidget.appex
+          codesign --force --sign - --entitlements /tmp/app.entitlements dist/GQuota.app
+          codesign --verify --deep --strict --verbose=2 dist/GQuota.app
+
+      - name: Set up Python for dmgbuild
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Package and verify DMG
+        env:
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+        run: |
+          if [ ! -f scripts/dmg-background.png ]; then
+            swift scripts/generate_dmg_background.swift
+          fi
+          python -m pip install 'dmgbuild==2.0.0'
+          python -m dmgbuild \
+            -s scripts/dmg-settings.py \
+            -D "app=$PWD/dist/GQuota.app" \
+            -D "background=$PWD/scripts/dmg-background.png" \
+            "GQuota" \
+            "$ASSET_NAME"
+          hdiutil verify "$ASSET_NAME"
+          shasum -a 256 "$ASSET_NAME" > "${ASSET_NAME}.sha256"
+
+      - name: Create tag, update release notes, and attach DMG
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          MARKETING_VERSION: ${{ steps.meta.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          # Ensure tag exists and points to the built commit
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" --force
+          fi
+
+          # Generate release notes via GitHub API
+          prev_tag="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          if [ -n "$prev_tag" ]; then
+            generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${RELEASE_TAG}" -f "previous_tag_name=${prev_tag}" --jq '.body' || true)"
+          else
+            generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${RELEASE_TAG}" --jq '.body' || true)"
+          fi
+
+          sha256_line="$(cat "${ASSET_NAME}.sha256")"
+          checksum_footer="$(printf '%s\n' \
+            "### 安裝與校驗" \
+            "- 下載 \`${ASSET_NAME}\`，打開後將 \`GQuota.app\` 拖曳至 \`Applications\` 資料夾即可。" \
+            "- 版本：\`${MARKETING_VERSION}\` (Build \`${BUILD_NUMBER}\`)" \
+            "- SHA-256：\`${sha256_line}\`")"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            existing_body="$(gh release view "$RELEASE_TAG" --json body --jq '.body' || true)"
+            if [ -z "${existing_body// /}" ] && [ -n "$generated_notes" ]; then
+              printf "%s\n\n%s\n" "$generated_notes" "$checksum_footer" > /tmp/release_notes.md
+            elif [ -n "$existing_body" ] && ! echo "$existing_body" | grep -q "SHA-256"; then
+              printf "%s\n\n%s\n" "$existing_body" "$checksum_footer" > /tmp/release_notes.md
+            else
+              printf "%s\n" "${existing_body:-$checksum_footer}" > /tmp/release_notes.md
+            fi
+            gh release edit "$RELEASE_TAG" --notes-file /tmp/release_notes.md
+            gh release upload "$RELEASE_TAG" "$ASSET_NAME" "${ASSET_NAME}.sha256" --clobber
+          else
+            printf "%s\n\n%s\n" "${generated_notes:-Release ${RELEASE_TAG}}" "$checksum_footer" > /tmp/release_notes.md
+            prerelease_flag=""
+            if [ "$PRERELEASE" = "true" ]; then
+              prerelease_flag="--prerelease"
+            fi
+            gh release create "$RELEASE_TAG" "$ASSET_NAME" "${ASSET_NAME}.sha256" \
+              --verify-tag \
+              --title "GQuota ${RELEASE_TAG}" \
+              --notes-file /tmp/release_notes.md \
+              $prerelease_flag
+          fi
