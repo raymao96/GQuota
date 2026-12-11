@@ -100,6 +100,16 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(GQuotaL10n.string(.uiSignInGeminiRequired, language: .zhHant), "請先登入 Gemini")
         XCTAssertEqual(GQuotaL10n.string(.uiSignInAntigravityRequired, language: .zhHant), "請先登入 Antigravity")
 
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabGeneral, language: .zhHant), "一般")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabGeneral, language: .zhHans), "通用")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabGeneral, language: .en), "General")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabAccount, language: .zhHant), "帳號")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabAccount, language: .zhHans), "账号")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabAccount, language: .en), "Account")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabAdvanced, language: .zhHant), "進階")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabAdvanced, language: .zhHans), "高级")
+        XCTAssertEqual(GQuotaL10n.string(.settingsTabAdvanced, language: .en), "Advanced")
+
         XCTAssertEqual(GQuotaL10n.string(.settingsSectionGoogleAccount, language: .zhHant), "Google 帳號")
         XCTAssertEqual(GQuotaL10n.string(.settingsSectionGoogleAccount, language: .zhHans), "Google 账号")
         XCTAssertEqual(GQuotaL10n.string(.settingsSectionGoogleAccount, language: .en), "Google Account")

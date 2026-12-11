@@ -139,6 +139,9 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
 
     // Settings
     case settingsWindowTitle = "settings.window_title"
+    case settingsTabGeneral = "settings.tab.general"
+    case settingsTabAccount = "settings.tab.account"
+    case settingsTabAdvanced = "settings.tab.advanced"
     case settingsSectionGoogleAccount = "settings.section.google_account"
     case settingsSignedInTitle = "settings.signed_in_title"
     case settingsNotSignedInTitle = "settings.not_signed_in_title"

@@ -59,6 +59,23 @@ private final class AutoSizingPopoverHostingView<Content: View>: NSHostingView<C
     }
 }
 
+private final class AutoSizingSettingsHostingView<Content: View>: NSHostingView<Content> {
+    var onFittingSizeChanged: ((NSSize) -> Void)?
+    private var lastReportedSize: NSSize = .zero
+
+    override func layout() {
+        super.layout()
+        let size = fittingSize
+        if abs(size.width - lastReportedSize.width) > 0.5 || abs(size.height - lastReportedSize.height) > 0.5 {
+            lastReportedSize = size
+            let callback = onFittingSizeChanged
+            Task { @MainActor in
+                callback?(size)
+            }
+        }
+    }
+}
+
 private struct LiveMenuBarPopoverRoot: View {
     @ObservedObject var viewModel: QuotaAppViewModel
     var onOpenSignIn: () -> Void
@@ -330,12 +347,42 @@ final class MenuBarPanelController: NSObject {
                     self?.viewModel.signOutGoogle()
                 }
             )
-            let window = NSWindow(contentViewController: NSHostingController(rootView: rootView))
+            let hosting = AutoSizingSettingsHostingView(rootView: rootView)
+            hosting.layoutSubtreeIfNeeded()
+            let initialSize = hosting.fittingSize
+            let initialWidth = max(520, ceil(initialSize.width))
+            let initialHeight = max(260, ceil(initialSize.height > 0 ? initialSize.height : 430))
+
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentView = hosting
             window.title = GQuotaL10n.string(.settingsWindowTitle)
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.setContentSize(NSSize(width: 520, height: 600))
             window.isReleasedWhenClosed = false
             window.identifier = NSUserInterfaceItemIdentifier("settings")
+
+            hosting.onFittingSizeChanged = { [weak window] newSize in
+                guard let window, newSize.width > 0, newSize.height > 0 else { return }
+                let targetContentSize = NSSize(width: 520, height: ceil(newSize.height))
+                let targetFrameSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: targetContentSize)).size
+                let currentFrame = window.frame
+                guard abs(currentFrame.width - targetFrameSize.width) > 1
+                    || abs(currentFrame.height - targetFrameSize.height) > 1 else {
+                    return
+                }
+                var updatedFrame = currentFrame
+                let currentTopY = currentFrame.maxY
+                updatedFrame.size = targetFrameSize
+                updatedFrame.origin.y = currentTopY - targetFrameSize.height
+                if let visibleFrame = (window.screen ?? NSScreen.main)?.visibleFrame {
+                    updatedFrame.origin.y = max(visibleFrame.minY + 8, min(updatedFrame.origin.y, visibleFrame.maxY - targetFrameSize.height))
+                }
+                window.setFrame(updatedFrame, display: true, animate: window.isVisible)
+            }
+
             settingsWindow = window
         }
 

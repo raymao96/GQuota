@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 
 let width: CGFloat = 560
-let height: CGFloat = 320
+let height: CGFloat = 360
 let scale: CGFloat = 2
 
 guard let rep = NSBitmapImageRep(
@@ -63,13 +63,16 @@ if let appIcon = NSImage(contentsOfFile: iconPath) {
 }
 title.draw(at: NSPoint(x: headerStartX + iconDrawSize + headerSpacing, y: headerY), withAttributes: titleAttrs)
 
-// Curved arrow between GQuota.app (150, 175) and Applications (410, 175)
+// Curved arrow between GQuota.app (150, 180) and Applications (410, 180)
+let iconCenterY: CGFloat = 180
+let arrowY = height - iconCenterY
+
 let arrowPath = NSBezierPath()
-arrowPath.move(to: NSPoint(x: 230, y: 145))
+arrowPath.move(to: NSPoint(x: 230, y: arrowY))
 arrowPath.curve(
-    to: NSPoint(x: 326, y: 145),
-    controlPoint1: NSPoint(x: 258, y: 168),
-    controlPoint2: NSPoint(x: 298, y: 168)
+    to: NSPoint(x: 326, y: arrowY),
+    controlPoint1: NSPoint(x: 258, y: arrowY + 23),
+    controlPoint2: NSPoint(x: 298, y: arrowY + 23)
 )
 arrowPath.lineWidth = 4.2
 arrowPath.lineCapStyle = .round
@@ -77,9 +80,9 @@ NSColor(calibratedRed: 0.16, green: 0.20, blue: 0.28, alpha: 0.85).setStroke()
 arrowPath.stroke()
 
 let headPath = NSBezierPath()
-headPath.move(to: NSPoint(x: 332, y: 142))
-headPath.line(to: NSPoint(x: 315, y: 154))
-headPath.line(to: NSPoint(x: 319, y: 137))
+headPath.move(to: NSPoint(x: 332, y: arrowY - 3))
+headPath.line(to: NSPoint(x: 315, y: arrowY + 9))
+headPath.line(to: NSPoint(x: 319, y: arrowY - 8))
 headPath.close()
 NSColor(calibratedRed: 0.16, green: 0.20, blue: 0.28, alpha: 0.85).setFill()
 headPath.fill()

@@ -147,8 +147,8 @@ struct GoogleSignInWindowView: View {
     }
 }
 
-/// Dynamically docks a companion window (Settings or Google Sign-In) flush side-by-side
-/// to the left of the visible MenuBarExtra popover (with an 8 pt gap and aligned top edges),
+/// Dynamically docks a companion window (Settings or Google Sign-In) side-by-side
+/// to the left of the visible MenuBarExtra popover (with a 10 pt gap and aligned top edges),
 /// automatically re-docking whenever the popover opens, moves, or resizes.
 struct PopoverDockedWindowPositioner: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
@@ -238,6 +238,30 @@ struct PopoverDockedWindowPositioner: NSViewRepresentable {
             return candidate.level == .popUpMenu
         }
 
+        static let horizontalGap: CGFloat = 10
+
+        static func dockedOrigin(
+            windowSize: CGSize,
+            popoverFrame: NSRect,
+            screenFrame: NSRect,
+            gap: CGFloat = horizontalGap
+        ) -> NSPoint {
+            var originX = popoverFrame.minX - gap - windowSize.width
+            if originX < screenFrame.minX + 8 {
+                let rightX = popoverFrame.maxX + gap
+                if rightX + windowSize.width <= screenFrame.maxX - 8 {
+                    originX = rightX
+                } else {
+                    originX = max(screenFrame.minX + 8, screenFrame.maxX - windowSize.width - 8)
+                }
+            }
+
+            var originY = popoverFrame.maxY - windowSize.height
+            originY = max(screenFrame.minY + 8, min(originY, screenFrame.maxY - windowSize.height))
+
+            return NSPoint(x: round(originX), y: round(originY))
+        }
+
         private func dockIfPossible() {
             guard let window = targetWindow, window.isVisible else { return }
             guard let popoverWindow = NSApp.windows.first(where: { Self.isMenuBarPopoverWindow($0, excluding: window) }) else {
@@ -248,22 +272,14 @@ struct PopoverDockedWindowPositioner: NSViewRepresentable {
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let popoverFrame = popoverWindow.frame
             let winSize = window.frame.size
-            let gap: CGFloat = 0
+            let gap: CGFloat = Self.horizontalGap
 
-            var originX = popoverFrame.minX - gap - winSize.width
-            if originX < screenFrame.minX + 8 {
-                let rightX = popoverFrame.maxX + gap
-                if rightX + winSize.width <= screenFrame.maxX - 8 {
-                    originX = rightX
-                } else {
-                    originX = max(screenFrame.minX + 8, screenFrame.maxX - winSize.width - 8)
-                }
-            }
-
-            var originY = popoverFrame.maxY - winSize.height
-            originY = max(screenFrame.minY + 8, min(originY, screenFrame.maxY - winSize.height))
-
-            let targetOrigin = NSPoint(x: round(originX), y: round(originY))
+            let targetOrigin = Self.dockedOrigin(
+                windowSize: winSize,
+                popoverFrame: popoverFrame,
+                screenFrame: screenFrame,
+                gap: gap
+            )
             if abs(window.frame.origin.x - targetOrigin.x) > 1
                 || abs(window.frame.origin.y - targetOrigin.y) > 1 {
                 isApplyingDock = true

@@ -1,4 +1,6 @@
 import XCTest
+import SwiftUI
+import AppKit
 import WebKit
 import Network
 import GQuotaCore
@@ -1932,6 +1934,137 @@ final class GQuotaMacAppTests: XCTestCase {
         XCTAssertEqual(vm.bundle.gemini.dataSource, .authRequired)
         XCTAssertEqual(vm.bundle.antigravity.dataSource, .authRequired)
         XCTAssertEqual(vm.statusMessage, GQuotaL10n.string(.statusSessionExpired))
+    }
+
+    func testSettingsViewThreeTabsHaveNoScrollViewAndCompactHeights() throws {
+        XCTAssertEqual(SettingsTab.allCases, [.general, .account, .advanced])
+        XCTAssertEqual(SettingsTab.general.symbolName, "gearshape")
+        XCTAssertEqual(SettingsTab.account.symbolName, "person.crop.circle")
+        XCTAssertEqual(SettingsTab.advanced.symbolName, "wrench.and.screwdriver")
+
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let vm = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            geminiAdapter: SuspendingGeminiFetcher(),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+        let now = Date()
+        vm.applyBundleForTesting(
+            QuotaSnapshotBundle(
+                gemini: makeHealthyGeminiOutcome(now: now).snapshot,
+                antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
+                preferences: WidgetPreferences(style: .bars, theme: .system, displayMode: .remaining, showLocalTokens: true),
+                isSignedIn: true,
+                isGeminiSignedIn: true,
+                isAntigravitySignedIn: true,
+                updatedAt: now
+            )
+        )
+
+        func containsScrollView(in view: NSView) -> Bool {
+            if view is NSScrollView {
+                return true
+            }
+            return view.subviews.contains { containsScrollView(in: $0) }
+        }
+
+        let shouldRenderPreviews = ProcessInfo.processInfo.environment["GQUOTA_RENDER_SETTINGS_PREVIEWS"] == "1"
+        let previewDirURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("gquota-settings-previews", isDirectory: true)
+        if shouldRenderPreviews {
+            try FileManager.default.createDirectory(at: previewDirURL, withIntermediateDirectories: true)
+            print("SETTINGS_PREVIEW_DIR=\(previewDirURL.path)")
+        }
+
+        let cases: [(SettingsTab, NSAppearance.Name, ClosedRange<CGFloat>, String)] = [
+            (.general, .aqua, 320...465, "settings_tab_general_light.png"),
+            (.general, .darkAqua, 320...465, "settings_tab_general_dark.png"),
+            (.account, .aqua, 200...350, "settings_tab_account_light.png"),
+            (.account, .darkAqua, 200...350, "settings_tab_account_dark.png"),
+            (.advanced, .aqua, 220...370, "settings_tab_advanced_light.png"),
+            (.advanced, .darkAqua, 220...370, "settings_tab_advanced_dark.png")
+        ]
+
+        for (tab, appearanceName, expectedHeightRange, filename) in cases {
+            let rootView = SettingsView(
+                viewModel: vm,
+                initialTab: tab,
+                onOpenSignIn: {},
+                onSignOut: {}
+            )
+            .environment(\.gquotaLanguage, .zhHant)
+
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.layoutSubtreeIfNeeded()
+
+            let size = hosting.fittingSize
+            XCTAssertEqual(size.width, 520, accuracy: 2.0, "Tab \(tab) width should remain 520pt")
+            XCTAssertTrue(
+                expectedHeightRange.contains(size.height),
+                "Tab \(tab) height \(size.height) outside expected compact range \(expectedHeightRange)"
+            )
+
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: ceil(size.width), height: ceil(size.height)),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearanceName)
+            window.contentView = hosting
+            hosting.frame = NSRect(x: 0, y: 0, width: ceil(size.width), height: ceil(size.height))
+            hosting.layoutSubtreeIfNeeded()
+
+            XCTAssertFalse(
+                containsScrollView(in: hosting),
+                "SettingsView (\(tab.rawValue)) must not contain any NSScrollView"
+            )
+
+            if shouldRenderPreviews {
+                if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                    hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                    if let pngData = rep.representation(using: .png, properties: [:]) {
+                        try pngData.write(to: previewDirURL.appendingPathComponent(filename), options: .atomic)
+                    }
+                }
+            }
+            window.contentView = nil
+            window.close()
+        }
+    }
+
+    func testPopoverDockedWindowPositionerUses10PtHorizontalGap() {
+        XCTAssertEqual(PopoverDockedWindowPositioner.Coordinator.horizontalGap, 10)
+
+        let screenFrame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let windowSize = CGSize(width: 520, height: 400)
+
+        // Normal case: docks 10 pt to the left of the MenuBarExtra popover with aligned top edges
+        let rightPopover = NSRect(x: 1080, y: 360, width: 340, height: 500)
+        let leftOrigin = PopoverDockedWindowPositioner.Coordinator.dockedOrigin(
+            windowSize: windowSize,
+            popoverFrame: rightPopover,
+            screenFrame: screenFrame
+        )
+        XCTAssertEqual(leftOrigin.x, 1080 - 10 - 520)
+        XCTAssertEqual(rightPopover.minX - (leftOrigin.x + windowSize.width), 10)
+        XCTAssertEqual(leftOrigin.y + windowSize.height, rightPopover.maxY)
+
+        // Fallback case: when insufficient space on left, docks 10 pt to the right of the popover
+        let leftEdgePopover = NSRect(x: 20, y: 360, width: 340, height: 500)
+        let rightOrigin = PopoverDockedWindowPositioner.Coordinator.dockedOrigin(
+            windowSize: windowSize,
+            popoverFrame: leftEdgePopover,
+            screenFrame: screenFrame
+        )
+        XCTAssertEqual(rightOrigin.x, leftEdgePopover.maxX + 10)
+        XCTAssertEqual(rightOrigin.x - leftEdgePopover.maxX, 10)
+        XCTAssertEqual(rightOrigin.y + windowSize.height, leftEdgePopover.maxY)
     }
 
     private func setDummyGoogleCookie(on store: GoogleSessionStore) async {

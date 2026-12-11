@@ -63,6 +63,9 @@
 "accessibility.off" = "關閉";
 
 "settings.window_title" = "GQuota 設定";
+"settings.tab.general" = "一般";
+"settings.tab.account" = "帳號";
+"settings.tab.advanced" = "進階";
 "settings.section.google_account" = "Google 帳號";
 "settings.signed_in_title" = "已登入";
 "settings.not_signed_in_title" = "尚未登入";
