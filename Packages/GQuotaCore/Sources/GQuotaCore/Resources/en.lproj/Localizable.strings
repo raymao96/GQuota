@@ -1,0 +1,117 @@
+/* English (Default) - GQuota */
+
+"display_mode.remaining" = "Remaining";
+"display_mode.used" = "Used";
+"style.bars" = "Bars";
+"style.rings" = "Rings";
+"theme.system" = "System";
+"theme.light" = "Light";
+"theme.dark" = "Dark";
+"focus.gemini_five_hour" = "Gemini 5H";
+"focus.gemini_weekly" = "Gemini Weekly";
+"focus.antigravity_five_hour" = "Antigravity 5H";
+"focus.antigravity_weekly" = "Antigravity Weekly";
+
+"source.account_session" = "Cloud Session";
+"source.local_cache" = "Local Read-Only";
+"source.auth_required" = "Auth Required";
+"source.parse_error" = "Parse Error";
+"source.stale" = "Stale";
+
+"time.resetting" = "Resetting";
+"time.less_than_one_minute" = "< 1m";
+"time.days_hours_format" = "%dd %dh";
+"time.hours_minutes_format" = "%dh %02dm";
+"time.minutes_format" = "%dm";
+"time.seconds_short_format" = "%ds";
+
+"ui.label.5h" = "5H";
+"ui.label.week" = "WEEK";
+"ui.label.reset_prefix" = "Reset ";
+"ui.ring.tooltip_format" = "%@ — 5H Reset: %@ | Week Reset: %@";
+"ui.sign_in_needed" = "Sign in needed";
+"ui.sign_in_with_google" = "Sign in with Google";
+"ui.sign_in_gemini_required" = "Please sign in to Gemini";
+"ui.sign_in_antigravity_required" = "Please sign in to Antigravity";
+"ui.local_tokens_heading" = "ANTIGRAVITY LOCAL TOKENS";
+"ui.local_tokens.today_week_format" = "Today: %@ · Week: %@";
+"ui.local_tokens.card_line_format" = "Local Tokens: %@ today · %@ week";
+"ui.local_tokens.compact_agy_format" = "Antigravity Local Tokens: %@ today · %@ wk";
+"ui.quota_subtitle" = "Quota";
+"ui.google_sign_in_required_live" = "Google sign-in required to load live quota.";
+"ui.quota_unavailable_short" = "5H/Week unavailable";
+"ui.quota_unavailable_detail" = "Cloud 5H/Weekly quota unavailable.";
+"ui.updating_data" = "Updating data...";
+"ui.widget_placeholder_subtitle" = "Open GQuota from the Menu Bar and sign in with Google to sync Gemini and Antigravity quota.";
+
+"popover.manual_refresh_help" = "Manual refresh (60s cooldown)";
+"popover.sign_out" = "Sign Out";
+"popover.sign_in" = "Sign In";
+"popover.authorize" = "Authorize";
+"popover.style_label" = "Style:";
+"popover.theme_label" = "Theme:";
+"popover.mode_label" = "Mode:";
+"popover.show_local_tokens" = "Show Antigravity Local Usage";
+"popover.settings" = "Settings...";
+"popover.status.sign_in_needed" = "Sign In Needed";
+"popover.status.session_expired" = "Session Expired";
+"popover.status.updating" = "Updating...";
+"popover.status.active" = "Active";
+"popover.unauth.title" = "Connect Google Account";
+"popover.unauth.body" = "Sign in once with Google to view both Gemini and Antigravity quota.";
+"accessibility.on" = "On";
+"accessibility.off" = "Off";
+
+"settings.window_title" = "GQuota Settings";
+"settings.tab.general" = "General";
+"settings.tab.account" = "Account";
+"settings.tab.advanced" = "Advanced";
+"settings.section.google_account" = "Google Account";
+"settings.signed_in_title" = "Signed In";
+"settings.not_signed_in_title" = "Not Signed In";
+"settings.cookies_local_only" = "Sign in once to sync both Gemini and Antigravity. Session stays on this Mac.";
+"settings.section.menu_bar_display" = "Menu Bar & Display";
+"settings.spark_ring_source" = "Menu Bar Indicator";
+"settings.show_menu_bar_percentage" = "Show Percentage in Menu Bar";
+"settings.display_mode" = "Display Mode";
+"settings.widget_style" = "Widget Style";
+"settings.theme" = "Theme";
+"settings.section.auto_refresh" = "Auto Refresh";
+"settings.background_interval_format" = "Refresh Interval: Every %d min";
+"settings.section.software_update" = "Software Update";
+"settings.current_version" = "Current Version";
+"settings.auto_check_updates" = "Automatically Check for Updates";
+"settings.check_for_updates" = "Check for Updates";
+"settings.section.local_token_stats" = "Token Stats";
+"settings.local_agy_directory" = "Local Directory";
+"settings.local_agy_directory_subtitle" = "Read-only Antigravity usage stats only";
+"settings.authorized_status" = "Authorized";
+"settings.authorize_folder" = "Authorize...";
+"settings.reauthorize_folder" = "Reauthorize...";
+"settings.section.diagnostics" = "Diagnostics";
+"settings.diagnostics_description" = "Export redacted Gemini & Antigravity diagnostic structure without account info, cookies, or credentials.";
+"settings.copied" = "Copied";
+"settings.copy_redacted_structure" = "Copy Redacted Structure";
+
+"signin.window_title" = "Sign in with Google";
+"signin.header_title" = "Sign in with Google (Local Only)";
+"signin.reload" = "Reload";
+"signin.complete_title" = "Google Sign-In Complete";
+"signin.complete_subtitle" = "Local session established. Closing automatically...";
+
+"status.account_local_session" = "Cloud Session";
+"status.signed_out" = "Signed out of Google and cleared local WebKit session.";
+"status.cooldown_wait_format" = "Please wait %ds before refreshing again.";
+"status.rate_limited" = "HTTP 429 received — auto-refresh halted to protect your account.";
+"status.session_expired" = "Google web session expired — please sign in again.";
+"status.gemini_format_changed" = "Unable to read Gemini usage GraphQL payload — export redacted structure for diagnostics.";
+"open_panel.title" = "Select ~/.gemini/antigravity (Read-Only)";
+"open_panel.message" = "Grant read-only access to ~/.gemini/antigravity to count local tokens.";
+"status.bookmark_save_failed_format" = "Failed to save folder authorization bookmark: %@";
+"status.agy_sandbox_not_granted" = "Sandbox access to ~/.gemini/antigravity not yet granted.";
+"status.agy_unavailable" = "Antigravity cloud quota unavailable.";
+"status.agy_credits_only_note" = "Local archive tracks token counts only; sign in with Google to sync cloud quota.";
+"status.agy_launch_or_authorize" = "Sign in with Google to sync live cloud quota.";
+
+"widget.display_name" = "GQuota Pools";
+"widget.description" = "Monitor Gemini & Antigravity 5H/Weekly quota in Bars or Rings style.";

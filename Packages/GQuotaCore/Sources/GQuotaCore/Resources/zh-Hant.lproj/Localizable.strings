@@ -1,0 +1,117 @@
+/* 繁體中文 (zh-Hant) - GQuota */
+
+"display_mode.remaining" = "剩餘";
+"display_mode.used" = "已用";
+"style.bars" = "長條";
+"style.rings" = "圓環";
+"theme.system" = "跟隨系統";
+"theme.light" = "淺色";
+"theme.dark" = "深色";
+"focus.gemini_five_hour" = "Gemini 5 小時";
+"focus.gemini_weekly" = "Gemini 本週";
+"focus.antigravity_five_hour" = "Antigravity 5 小時";
+"focus.antigravity_weekly" = "Antigravity 本週";
+
+"source.account_session" = "雲端連線";
+"source.local_cache" = "本機唯讀";
+"source.auth_required" = "需要登入";
+"source.parse_error" = "讀取失敗";
+"source.stale" = "資料過舊";
+
+"time.resetting" = "重置中";
+"time.less_than_one_minute" = "< 1 分";
+"time.days_hours_format" = "%d天 %d時";
+"time.hours_minutes_format" = "%d時 %02d分";
+"time.minutes_format" = "%d分";
+"time.seconds_short_format" = "%d秒";
+
+"ui.label.5h" = "5 小時";
+"ui.label.week" = "本週";
+"ui.label.reset_prefix" = "重置 ";
+"ui.ring.tooltip_format" = "%@ — 5 小時重置：%@ | 本週重置：%@";
+"ui.sign_in_needed" = "需要登入";
+"ui.sign_in_with_google" = "登入 Google 帳號";
+"ui.sign_in_gemini_required" = "請先登入 Gemini";
+"ui.sign_in_antigravity_required" = "請先登入 Antigravity";
+"ui.local_tokens_heading" = "Antigravity 本機 Token 用量";
+"ui.local_tokens.today_week_format" = "今日：%@ · 本週：%@";
+"ui.local_tokens.card_line_format" = "本機 Token：今日 %@ · 本週 %@";
+"ui.local_tokens.compact_agy_format" = "Antigravity 本機 Token：今日 %@ · 本週 %@";
+"ui.quota_subtitle" = "配額";
+"ui.google_sign_in_required_live" = "需登入雲端帳號以讀取即時配額。";
+"ui.quota_unavailable_short" = "尚未取得 5 小時／每週配額";
+"ui.quota_unavailable_detail" = "尚未取得雲端 5 小時／每週配額。";
+"ui.updating_data" = "正在更新資料...";
+"ui.widget_placeholder_subtitle" = "請從上方選單列開啟 GQuota 並登入 Google 帳號，以同步 Gemini 與 Antigravity 配額。";
+
+"popover.manual_refresh_help" = "手動重新整理（冷卻 60 秒）";
+"popover.sign_out" = "登出";
+"popover.sign_in" = "登入";
+"popover.authorize" = "授權目錄";
+"popover.style_label" = "樣式：";
+"popover.theme_label" = "主題：";
+"popover.mode_label" = "模式：";
+"popover.show_local_tokens" = "顯示 Antigravity 本機用量";
+"popover.settings" = "設定...";
+"popover.status.sign_in_needed" = "需要登入";
+"popover.status.session_expired" = "連線已過期";
+"popover.status.updating" = "更新中...";
+"popover.status.active" = "運作中";
+"popover.unauth.title" = "連結您的 Google 帳號";
+"popover.unauth.body" = "登入一次 Google 帳號，即可同時查看 Gemini 與 Antigravity 配額。";
+"accessibility.on" = "開啟";
+"accessibility.off" = "關閉";
+
+"settings.window_title" = "GQuota 設定";
+"settings.tab.general" = "一般";
+"settings.tab.account" = "帳號";
+"settings.tab.advanced" = "進階";
+"settings.section.google_account" = "Google 帳號";
+"settings.signed_in_title" = "已登入";
+"settings.not_signed_in_title" = "尚未登入";
+"settings.cookies_local_only" = "一次登入即可同步 Gemini 與 Antigravity 用量，登入狀態僅保留於本機。";
+"settings.section.menu_bar_display" = "選單列與顯示";
+"settings.spark_ring_source" = "選單列指標來源";
+"settings.show_menu_bar_percentage" = "在選單列顯示百分比";
+"settings.display_mode" = "顯示模式";
+"settings.widget_style" = "小工具樣式";
+"settings.theme" = "外觀主題";
+"settings.section.auto_refresh" = "資料同步";
+"settings.background_interval_format" = "頻率：每 %d 分鐘";
+"settings.section.software_update" = "軟體更新";
+"settings.current_version" = "目前版本";
+"settings.auto_check_updates" = "自動檢查更新";
+"settings.check_for_updates" = "立即檢查更新";
+"settings.section.local_token_stats" = "Token 統計";
+"settings.local_agy_directory" = "本機目錄";
+"settings.local_agy_directory_subtitle" = "僅唯讀統計 Antigravity 用量";
+"settings.authorized_status" = "已授權";
+"settings.authorize_folder" = "前往授權...";
+"settings.reauthorize_folder" = "重新授權...";
+"settings.section.diagnostics" = "診斷資訊";
+"settings.diagnostics_description" = "匯出 Gemini 與 Antigravity 的去敏診斷結構，不含帳號、Cookie 或登入憑證。";
+"settings.copied" = "已複製";
+"settings.copy_redacted_structure" = "複製去敏結構";
+
+"signin.window_title" = "登入 Google 帳號";
+"signin.header_title" = "登入 Google 帳號（僅限本機）";
+"signin.reload" = "重新載入";
+"signin.complete_title" = "Google 帳號登入已完成";
+"signin.complete_subtitle" = "本機連線工作階段已建立，視窗即將自動關閉。";
+
+"status.account_local_session" = "雲端連線";
+"status.signed_out" = "已登出 Google 帳號並清除本機 WebKit 工作階段。";
+"status.cooldown_wait_format" = "請等待 %d 秒後再重新整理。";
+"status.rate_limited" = "收到 HTTP 429 請求限制，已暫停自動更新以保護您的帳號。";
+"status.session_expired" = "Google 網頁連線已過期，請重新登入。";
+"status.gemini_format_changed" = "無法讀取 Gemini 用量 GraphQL 回應，請匯出去敏診斷結構。";
+"open_panel.title" = "選擇 ~/.gemini/antigravity（唯讀）";
+"open_panel.message" = "請授權唯讀存取 ~/.gemini/antigravity，以統計本機 Token 用量。";
+"status.bookmark_save_failed_format" = "儲存資料夾授權書籤失敗：%@";
+"status.agy_sandbox_not_granted" = "尚未取得 ~/.gemini/antigravity 的沙盒唯讀授權。";
+"status.agy_unavailable" = "無法讀取 Antigravity 雲端配額。";
+"status.agy_credits_only_note" = "本機封存檔僅統計 Token 數；請登入 Google 帳號同步雲端配額。";
+"status.agy_launch_or_authorize" = "請登入 Google 帳號以同步雲端即時配額。";
+
+"widget.display_name" = "GQuota 配額監控";
+"widget.description" = "以長條或圓環樣式監控 Gemini 與 Antigravity 的 5 小時／每週配額。";
