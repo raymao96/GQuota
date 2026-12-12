@@ -1,0 +1,5 @@
+/* 繁體中文 (zh-Hant) - GQuotaUI */
+"ui.label.5h" = "5 小時";
+"ui.label.week" = "本週";
+"ui.label.reset_prefix" = "重置 ";
+"popover.settings" = "設定...";

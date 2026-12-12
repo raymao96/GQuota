@@ -1,0 +1,5 @@
+/* English (Default) - GQuotaUI */
+"ui.label.5h" = "5H";
+"ui.label.week" = "WEEK";
+"ui.label.reset_prefix" = "Reset ";
+"popover.settings" = "Settings...";

@@ -1,0 +1,10 @@
+// Sideload.xcconfig - Self-signed / development track unlocking all Pro features
+#include "Base.xcconfig"
+
+SIDELOAD_UNLOCK_PRO = 1
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) SIDELOAD_UNLOCK_PRO ENABLE_SPARKLE
+SPARKLE_FEED_URL = https:/$()/raymao96.github.io/GQuota/appcast.xml
+SPARKLE_PUBLIC_ED_KEY = HXiRNnedf6JuVa1oLPMjoZEfPofBE/KN6sTxSc/JmWQ=
+
+// Optional local overrides (gitignored)
+#include? "Local.xcconfig"

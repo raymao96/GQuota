@@ -1,0 +1,354 @@
+name: Release macOS DMG
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (SemVer, e.g. v1.0.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-mac-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and build number
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG_INPUT: ${{ inputs.version }}
+          EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$EVENT_RELEASE_TAG"
+          else
+            tag="$RELEASE_TAG_INPUT"
+          fi
+
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version tag '$tag'. Expected SemVer format vMAJOR.MINOR.PATCH (e.g. v1.0.1 or v1.0.1-beta.1)." >&2
+            exit 1
+          fi
+
+          marketing_version="${BASH_REMATCH[1]}"
+          build_number="$(git rev-list --count HEAD)"
+          asset_name="GQuota-${tag}-macOS.dmg"
+          zip_name="GQuota-${tag}-macOS.zip"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "marketing_version=$marketing_version" >> "$GITHUB_OUTPUT"
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$zip_name" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Xcode project with XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Run GQuotaCore unit tests
+        run: swift test --package-path Packages/GQuotaCore
+
+      - name: Build universal GQuota.app (Sideload)
+        env:
+          MARKETING_VERSION: ${{ steps.meta.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          xcodebuild build \
+            -project GQuota.xcodeproj \
+            -scheme GQuotaMac \
+            -configuration Sideload \
+            -derivedDataPath DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Sign GQuota.app and verify universal architectures
+        run: |
+          mkdir -p dist
+          ditto DerivedData/Build/Products/Sideload/GQuota.app dist/GQuota.app
+
+          architectures="$(xcrun lipo -archs dist/GQuota.app/Contents/MacOS/GQuota)"
+          for required_arch in arm64 x86_64; do
+            if [[ " $architectures " != *" $required_arch "* ]]; then
+              echo "Missing $required_arch architecture (found: $architectures)" >&2
+              exit 1
+            fi
+          done
+
+          sed 's/\$(APP_GROUP_ID)/group.io.github.gquota.shared/g' Apps/GQuotaMacWidget/GQuotaMacWidget.entitlements > /tmp/widget.entitlements
+          sed -e 's/\$(APP_GROUP_ID)/group.io.github.gquota.shared/g' \
+              -e 's/\$(PRODUCT_BUNDLE_IDENTIFIER)/io.github.gquota.mac/g' \
+              Apps/GQuotaMac/GQuotaMac.Sideload.entitlements > /tmp/app.entitlements
+
+          sparkle_fw="dist/GQuota.app/Contents/Frameworks/Sparkle.framework"
+          if [ -d "$sparkle_fw" ]; then
+            sparkle_ver="$sparkle_fw/Versions/Current"
+            if [ -d "$sparkle_ver/XPCServices" ]; then
+              for xpc in "$sparkle_ver/XPCServices/"*.xpc; do
+                [ -d "$xpc" ] && codesign --force --sign - --preserve-metadata=entitlements "$xpc"
+              done
+            fi
+            [ -d "$sparkle_ver/Updater.app" ] && codesign --force --sign - "$sparkle_ver/Updater.app"
+            [ -f "$sparkle_ver/Autoupdate" ] && codesign --force --sign - "$sparkle_ver/Autoupdate"
+            codesign --force --sign - "$sparkle_fw"
+          fi
+
+          codesign --force --sign - --entitlements /tmp/widget.entitlements dist/GQuota.app/Contents/PlugIns/GQuotaMacWidget.appex
+          codesign --force --sign - --entitlements /tmp/app.entitlements dist/GQuota.app
+          codesign --verify --deep --strict --verbose=2 dist/GQuota.app
+
+      - name: Set up Python for dmgbuild
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Package and verify DMG and Sparkle ZIP
+        env:
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          if [ ! -f scripts/dmg-background.png ]; then
+            swift scripts/generate_dmg_background.swift
+          fi
+          python -m pip install 'dmgbuild==2.0.0'
+          python -m dmgbuild \
+            -s scripts/dmg-settings.py \
+            -D "app=$PWD/dist/GQuota.app" \
+            -D "background=$PWD/scripts/dmg-background.png" \
+            "GQuota" \
+            "$ASSET_NAME"
+          hdiutil verify "$ASSET_NAME"
+          shasum -a 256 "$ASSET_NAME" > "${ASSET_NAME}.sha256"
+
+          ditto -c -k --sequesterRsrc --keepParent dist/GQuota.app "$ZIP_NAME"
+          test -s "$ZIP_NAME"
+
+      - name: Create tag, update release notes, and attach DMG and ZIP
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          MARKETING_VERSION: ${{ steps.meta.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          # Ensure tag exists and points to the built commit
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" --force
+          fi
+
+          # Generate release notes via GitHub API
+          prev_tag="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          if [ -n "$prev_tag" ]; then
+            generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${RELEASE_TAG}" -f "previous_tag_name=${prev_tag}" --jq '.body' || true)"
+          else
+            generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${RELEASE_TAG}" --jq '.body' || true)"
+          fi
+
+          sha256_line="$(cat "${ASSET_NAME}.sha256")"
+          checksum_footer="$(printf '%s\n' \
+            "### 安裝與校驗" \
+            "- 下載 \`${ASSET_NAME}\`，打開後將 \`GQuota.app\` 拖曳至 \`Applications\` 資料夾即可（\`${ZIP_NAME}\` 供 Sparkle 2 軟體內自動更新使用）。" \
+            "- 版本：\`${MARKETING_VERSION}\` (Build \`${BUILD_NUMBER}\`)" \
+            "- SHA-256：\`${sha256_line}\`")"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            existing_body="$(gh release view "$RELEASE_TAG" --json body --jq '.body' || true)"
+            if [ -z "${existing_body// /}" ] && [ -n "$generated_notes" ]; then
+              printf "%s\n\n%s\n" "$generated_notes" "$checksum_footer" > /tmp/release_notes.md
+            elif [ -n "$existing_body" ] && ! echo "$existing_body" | grep -q "SHA-256"; then
+              printf "%s\n\n%s\n" "$existing_body" "$checksum_footer" > /tmp/release_notes.md
+            else
+              printf "%s\n" "${existing_body:-$checksum_footer}" > /tmp/release_notes.md
+            fi
+            gh release edit "$RELEASE_TAG" --notes-file /tmp/release_notes.md
+            gh release upload "$RELEASE_TAG" "$ASSET_NAME" "${ASSET_NAME}.sha256" "$ZIP_NAME" --clobber
+          else
+            printf "%s\n\n%s\n" "${generated_notes:-Release ${RELEASE_TAG}}" "$checksum_footer" > /tmp/release_notes.md
+            prerelease_flag=""
+            if [ "$PRERELEASE" = "true" ]; then
+              prerelease_flag="--prerelease"
+            fi
+            gh release create "$RELEASE_TAG" "$ASSET_NAME" "${ASSET_NAME}.sha256" "$ZIP_NAME" \
+              --verify-tag \
+              --title "GQuota ${RELEASE_TAG}" \
+              --notes-file /tmp/release_notes.md \
+              $prerelease_flag
+          fi
+
+      - name: Update Sparkle appcast.xml on gh-pages
+        env:
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          MARKETING_VERSION: ${{ steps.meta.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          EVENT_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "${INPUT_PRERELEASE:-false}" = "true" ] || [ "${EVENT_PRERELEASE:-false}" = "true" ] || [[ "$RELEASE_TAG" == *-* ]]; then
+            echo "::notice::Prerelease (${RELEASE_TAG}) detected; skipping Sparkle appcast.xml update and gh-pages push."
+            exit 0
+          fi
+
+          if [ -z "${SPARKLE_EDDSA_PRIVATE_KEY:-}" ]; then
+            echo "::notice::SPARKLE_EDDSA_PRIVATE_KEY secret is not configured; skipping Sparkle appcast.xml generation and gh-pages push."
+            exit 0
+          fi
+
+          sparkle_version="$(python3 - <<'PY'
+          import json, pathlib
+          candidates = [
+              pathlib.Path("GQuota.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"),
+              pathlib.Path("DerivedData/SourcePackages/workspace-state.json"),
+          ]
+          for path in candidates:
+              if not path.exists():
+                  continue
+              data = json.loads(path.read_text())
+              for pin in data.get("pins", []):
+                  if pin.get("identity", "").lower() == "sparkle":
+                      ver = pin.get("state", {}).get("version")
+                      if ver:
+                          print(ver)
+                          raise SystemExit(0)
+              for dep in data.get("object", {}).get("dependencies", []):
+                  if dep.get("packageRef", {}).get("identity", "").lower() == "sparkle":
+                      ver = dep.get("state", {}).get("checkoutState", {}).get("version")
+                      if ver:
+                          print(ver)
+                          raise SystemExit(0)
+          print("2.10.1")
+          PY
+          )"
+
+          mkdir -p /tmp/sparkle-tools
+          curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/${sparkle_version}/Sparkle-${sparkle_version}.tar.xz" -o /tmp/sparkle.tar.xz
+          tar -xf /tmp/sparkle.tar.xz -C /tmp/sparkle-tools bin/sign_update
+          chmod +x /tmp/sparkle-tools/bin/sign_update
+
+          ed_signature="$(printf '%s\n' "$SPARKLE_EDDSA_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - -p "$ZIP_NAME")"
+          if [ -z "$ed_signature" ]; then
+            echo "Failed to sign $ZIP_NAME with SPARKLE_EDDSA_PRIVATE_KEY." >&2
+            exit 1
+          fi
+
+          zip_length="$(stat -f%z "$ZIP_NAME")"
+          pub_date="$(LC_ALL=C date -Ru)"
+          download_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${ZIP_NAME}"
+          feed_url="https://raymao96.github.io/GQuota/appcast.xml"
+          release_url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+
+          rm -rf /tmp/gh-pages-worktree
+          git fetch origin gh-pages:refs/remotes/origin/gh-pages 2>/dev/null || true
+          if git show-ref --verify --quiet refs/remotes/origin/gh-pages; then
+            git worktree add --force /tmp/gh-pages-worktree origin/gh-pages
+            git -C /tmp/gh-pages-worktree checkout -B gh-pages
+          else
+            git worktree add --orphan -b gh-pages /tmp/gh-pages-worktree
+          fi
+
+          python3 - <<'PY' \
+            /tmp/gh-pages-worktree/appcast.xml \
+            "$RELEASE_TAG" \
+            "$MARKETING_VERSION" \
+            "$BUILD_NUMBER" \
+            "$pub_date" \
+            "$download_url" \
+            "$ed_signature" \
+            "$zip_length" \
+            "$feed_url" \
+            "$release_url"
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          appcast_path = pathlib.Path(sys.argv[1])
+          release_tag, short_ver, build_ver, pub_date, download_url, ed_sig, zip_len, feed_url, release_url = sys.argv[2:11]
+
+          SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+          ET.register_namespace("sparkle", SPARKLE_NS)
+
+          existing_items = []
+          if appcast_path.exists():
+              try:
+                  old_tree = ET.parse(appcast_path)
+                  old_channel = old_tree.getroot().find("channel")
+                  if old_channel is not None:
+                      for item in old_channel.findall("item"):
+                          v_el = item.find(f"{{{SPARKLE_NS}}}version")
+                          enclosure = item.find("enclosure")
+                          enc_url = enclosure.attrib.get("url", "") if enclosure is not None else ""
+                          if (v_el is not None and v_el.text == build_ver) or enc_url == download_url:
+                              continue
+                          existing_items.append(item)
+              except ET.ParseError:
+                  pass
+
+          rss = ET.Element("rss", {"version": "2.0"})
+          channel = ET.SubElement(rss, "channel")
+          ET.SubElement(channel, "title").text = "GQuota"
+          ET.SubElement(channel, "link").text = feed_url
+          ET.SubElement(channel, "description").text = "GQuota macOS updates"
+          ET.SubElement(channel, "language").text = "en"
+
+          new_item = ET.SubElement(channel, "item")
+          ET.SubElement(new_item, "title").text = f"Version {short_ver} ({release_tag})"
+          ET.SubElement(new_item, "link").text = release_url
+          ET.SubElement(new_item, f"{{{SPARKLE_NS}}}version").text = build_ver
+          ET.SubElement(new_item, f"{{{SPARKLE_NS}}}shortVersionString").text = short_ver
+          ET.SubElement(new_item, "pubDate").text = pub_date
+          ET.SubElement(
+              new_item,
+              "enclosure",
+              {
+                  "url": download_url,
+                  f"{{{SPARKLE_NS}}}edSignature": ed_sig,
+                  "length": zip_len,
+                  "type": "application/octet-stream",
+              },
+          )
+
+          for old_item in existing_items:
+              channel.append(old_item)
+
+          ET.indent(rss, space="  ")
+          xml_bytes = ET.tostring(rss, encoding="utf-8", xml_declaration=True)
+          appcast_path.write_bytes(xml_bytes + b"\n")
+          PY
+
+          git -C /tmp/gh-pages-worktree config user.name "github-actions[bot]"
+          git -C /tmp/gh-pages-worktree config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/gh-pages-worktree add appcast.xml
+          if ! git -C /tmp/gh-pages-worktree diff --cached --quiet; then
+            git -C /tmp/gh-pages-worktree commit -m "chore(appcast): publish ${RELEASE_TAG} (build ${BUILD_NUMBER})"
+            git -C /tmp/gh-pages-worktree push origin gh-pages
+          fi
+          git worktree remove --force /tmp/gh-pages-worktree || rm -rf /tmp/gh-pages-worktree
