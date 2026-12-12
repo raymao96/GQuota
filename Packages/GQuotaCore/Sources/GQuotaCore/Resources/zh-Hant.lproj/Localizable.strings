@@ -4,7 +4,7 @@
 "display_mode.used" = "已用";
 "style.bars" = "長條";
 "style.rings" = "圓環";
-"theme.system" = "系統";
+"theme.system" = "跟隨系統";
 "theme.light" = "淺色";
 "theme.dark" = "深色";
 "focus.gemini_five_hour" = "Gemini 5 小時";
@@ -51,7 +51,7 @@
 "popover.style_label" = "樣式：";
 "popover.theme_label" = "主題：";
 "popover.mode_label" = "模式：";
-"popover.show_local_tokens" = "顯示 Antigravity 本機 Token";
+"popover.show_local_tokens" = "顯示 Antigravity 本機用量";
 "popover.settings" = "設定...";
 "popover.status.sign_in_needed" = "需要登入";
 "popover.status.session_expired" = "連線已過期";
@@ -78,14 +78,14 @@
 "settings.theme" = "外觀主題";
 "settings.section.auto_refresh" = "自動更新";
 "settings.background_interval_format" = "更新頻率：每 %d 分鐘";
-"settings.section.local_token_stats" = "Antigravity 本機 Token 統計";
+"settings.section.local_token_stats" = "Token 統計";
 "settings.local_agy_directory" = "本機目錄";
 "settings.local_agy_directory_subtitle" = "僅唯讀統計 Antigravity 用量";
 "settings.authorized_status" = "已授權";
 "settings.authorize_folder" = "前往授權...";
 "settings.reauthorize_folder" = "重新授權...";
-"settings.section.diagnostics" = "診斷資訊（已去敏）";
-"settings.diagnostics_description" = "匯出 Gemini 與 Antigravity 網頁攔截摘要與去敏 JSON 結構，不包含 Token、Cookie 或電子郵件。";
+"settings.section.diagnostics" = "診斷資訊";
+"settings.diagnostics_description" = "匯出 Gemini 與 Antigravity 的去敏診斷結構，不含帳號、Cookie 或登入憑證。";
 "settings.copied" = "已複製";
 "settings.copy_redacted_structure" = "複製去敏結構";
 

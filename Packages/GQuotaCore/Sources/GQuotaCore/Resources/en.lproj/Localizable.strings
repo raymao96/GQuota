@@ -51,7 +51,7 @@
 "popover.style_label" = "Style:";
 "popover.theme_label" = "Theme:";
 "popover.mode_label" = "Mode:";
-"popover.show_local_tokens" = "Show Antigravity Local Tokens";
+"popover.show_local_tokens" = "Show Antigravity Local Usage";
 "popover.settings" = "Settings...";
 "popover.status.sign_in_needed" = "Sign In Needed";
 "popover.status.session_expired" = "Session Expired";
@@ -78,14 +78,14 @@
 "settings.theme" = "Theme";
 "settings.section.auto_refresh" = "Auto Refresh";
 "settings.background_interval_format" = "Refresh Interval: Every %d min";
-"settings.section.local_token_stats" = "Antigravity Local Token Stats";
+"settings.section.local_token_stats" = "Token Stats";
 "settings.local_agy_directory" = "Local Directory";
 "settings.local_agy_directory_subtitle" = "Read-only Antigravity usage stats only";
 "settings.authorized_status" = "Authorized";
 "settings.authorize_folder" = "Authorize...";
 "settings.reauthorize_folder" = "Reauthorize...";
-"settings.section.diagnostics" = "Diagnostics (Redacted)";
-"settings.diagnostics_description" = "Export Gemini & Antigravity web intercept status and redacted JSON structure without tokens, cookies, or emails.";
+"settings.section.diagnostics" = "Diagnostics";
+"settings.diagnostics_description" = "Export redacted Gemini & Antigravity diagnostic structure without account info, cookies, or credentials.";
 "settings.copied" = "Copied";
 "settings.copy_redacted_structure" = "Copy Redacted Structure";
 
