@@ -154,5 +154,18 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(GQuotaL10n.string(.popoverStatusUpdating, language: .zhHant), "更新中...")
         XCTAssertEqual(GQuotaL10n.string(.popoverStatusUpdating, language: .zhHans), "更新中...")
         XCTAssertEqual(GQuotaL10n.string(.popoverStatusUpdating, language: .en), "Updating...")
+
+        XCTAssertEqual(GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: .en), "Software Update")
+        XCTAssertEqual(GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: .zhHant), "軟體更新")
+        XCTAssertEqual(GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: .zhHans), "软件更新")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCurrentVersion, language: .en), "Current Version")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCurrentVersion, language: .zhHant), "目前版本")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCurrentVersion, language: .zhHans), "当前版本")
+        XCTAssertEqual(GQuotaL10n.string(.settingsAutoCheckUpdates, language: .en), "Automatically Check for Updates")
+        XCTAssertEqual(GQuotaL10n.string(.settingsAutoCheckUpdates, language: .zhHant), "自動檢查更新")
+        XCTAssertEqual(GQuotaL10n.string(.settingsAutoCheckUpdates, language: .zhHans), "自动检查更新")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCheckForUpdates, language: .en), "Check for Updates")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCheckForUpdates, language: .zhHant), "立即檢查更新")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCheckForUpdates, language: .zhHans), "立即检查更新")
     }
 }

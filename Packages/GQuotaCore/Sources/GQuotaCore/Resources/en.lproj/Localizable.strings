@@ -78,6 +78,10 @@
 "settings.theme" = "Theme";
 "settings.section.auto_refresh" = "Auto Refresh";
 "settings.background_interval_format" = "Refresh Interval: Every %d min";
+"settings.section.software_update" = "Software Update";
+"settings.current_version" = "Current Version";
+"settings.auto_check_updates" = "Automatically Check for Updates";
+"settings.check_for_updates" = "Check for Updates";
 "settings.section.local_token_stats" = "Token Stats";
 "settings.local_agy_directory" = "Local Directory";
 "settings.local_agy_directory_subtitle" = "Read-only Antigravity usage stats only";

@@ -35,6 +35,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var viewModel: QuotaAppViewModel
+    @ObservedObject var updater: AppUpdaterController
     var onOpenSignIn: () -> Void
     var onSignOut: () -> Void
 
@@ -46,11 +47,13 @@ struct SettingsView: View {
 
     init(
         viewModel: QuotaAppViewModel,
+        updater: AppUpdaterController,
         initialTab: SettingsTab = .general,
         onOpenSignIn: @escaping () -> Void,
         onSignOut: @escaping () -> Void
     ) {
         self.viewModel = viewModel
+        self.updater = updater
         self.onOpenSignIn = onOpenSignIn
         self.onSignOut = onSignOut
         self._selectedTab = State(initialValue: initialTab)
@@ -230,6 +233,43 @@ struct SettingsView: View {
                         Spacer(minLength: 12)
                         Slider(value: $viewModel.backgroundIntervalMinutes, in: 5...60, step: 5)
                             .frame(width: 180)
+                    }
+                }
+            }
+
+            if updater.isSupported {
+                SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: lang)) {
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsAutoCheckUpdates, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Toggle("", isOn: Binding(
+                                get: { updater.automaticallyChecksForUpdates },
+                                set: { updater.automaticallyChecksForUpdates = $0 }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
+                    }
+
+                    SettingsRow(showDivider: false) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(GQuotaL10n.string(.settingsCurrentVersion, language: lang))
+                                    .font(.system(size: 13))
+                                Text(updater.currentVersionDisplay)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Spacer(minLength: 12)
+                            Button(GQuotaL10n.string(.settingsCheckForUpdates, language: lang)) {
+                                updater.checkForUpdates()
+                            }
+                            .disabled(!updater.canCheckForUpdates)
+                            .fixedSize()
+                        }
                     }
                 }
             }

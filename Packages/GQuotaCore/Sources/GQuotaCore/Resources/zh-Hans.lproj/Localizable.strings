@@ -76,8 +76,12 @@
 "settings.display_mode" = "显示模式";
 "settings.widget_style" = "小组件样式";
 "settings.theme" = "外观主题";
-"settings.section.auto_refresh" = "自动更新";
-"settings.background_interval_format" = "更新频率：每 %d 分钟";
+"settings.section.auto_refresh" = "数据同步";
+"settings.background_interval_format" = "频率：每 %d 分钟";
+"settings.section.software_update" = "软件更新";
+"settings.current_version" = "当前版本";
+"settings.auto_check_updates" = "自动检查更新";
+"settings.check_for_updates" = "立即检查更新";
 "settings.section.local_token_stats" = "Token 统计";
 "settings.local_agy_directory" = "本地目录";
 "settings.local_agy_directory_subtitle" = "仅只读统计 Antigravity 用量";

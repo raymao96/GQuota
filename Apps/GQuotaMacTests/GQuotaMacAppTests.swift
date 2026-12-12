@@ -4,6 +4,9 @@ import AppKit
 import WebKit
 import Network
 import GQuotaCore
+#if ENABLE_SPARKLE
+import Sparkle
+#endif
 @testable import GQuota
 
 @MainActor
@@ -1979,9 +1982,12 @@ final class GQuotaMacAppTests: XCTestCase {
             print("SETTINGS_PREVIEW_DIR=\(previewDirURL.path)")
         }
 
+        let updater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
+        let generalHeightRange: ClosedRange<CGFloat> = updater.isSupported ? 420...590 : 320...465
+
         let cases: [(SettingsTab, NSAppearance.Name, ClosedRange<CGFloat>, String)] = [
-            (.general, .aqua, 320...465, "settings_tab_general_light.png"),
-            (.general, .darkAqua, 320...465, "settings_tab_general_dark.png"),
+            (.general, .aqua, generalHeightRange, "settings_tab_general_light.png"),
+            (.general, .darkAqua, generalHeightRange, "settings_tab_general_dark.png"),
             (.account, .aqua, 200...350, "settings_tab_account_light.png"),
             (.account, .darkAqua, 200...350, "settings_tab_account_dark.png"),
             (.advanced, .aqua, 220...370, "settings_tab_advanced_light.png"),
@@ -1991,6 +1997,7 @@ final class GQuotaMacAppTests: XCTestCase {
         for (tab, appearanceName, expectedHeightRange, filename) in cases {
             let rootView = SettingsView(
                 viewModel: vm,
+                updater: updater,
                 initialTab: tab,
                 onOpenSignIn: {},
                 onSignOut: {}
@@ -2036,6 +2043,90 @@ final class GQuotaMacAppTests: XCTestCase {
             window.contentView = nil
             window.close()
         }
+    }
+
+    func testAppUpdaterControllerAndSettingsUpdateCardVisibility() throws {
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let vm = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            geminiAdapter: SuspendingGeminiFetcher(),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+
+        let sideloadUpdater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
+        let appStoreUpdater = AppUpdaterController.unsupportedStub()
+
+        #if ENABLE_SPARKLE
+        XCTAssertTrue(sideloadUpdater.isSupported)
+        XCTAssertFalse(
+            sideloadUpdater.responds(to: #selector(SPUUpdaterDelegate.updater(_:didAbortWithError:))),
+            "Background abort errors must not trigger unconditional focus activation"
+        )
+        XCTAssertFalse(
+            sideloadUpdater.responds(to: #selector(SPUUpdaterDelegate.updater(_:didFindValidUpdate:))),
+            "Background update discovery must not steal focus before user driver UI is shown"
+        )
+        XCTAssertTrue(sideloadUpdater.responds(to: #selector(SPUUpdaterDelegate.updaterDidNotFindUpdate(_:error:))))
+        XCTAssertTrue(sideloadUpdater.responds(to: #selector(SPUUpdaterDelegate.updaterWillRelaunchApplication(_:))))
+        XCTAssertTrue(sideloadUpdater.responds(to: #selector(SPUStandardUserDriverDelegate.standardUserDriverWillShowModalAlert)))
+        XCTAssertTrue(
+            sideloadUpdater.responds(
+                to: #selector(SPUStandardUserDriverDelegate.standardUserDriverWillHandleShowingUpdate(_:forUpdate:state:))
+            )
+        )
+        #else
+        XCTAssertFalse(sideloadUpdater.isSupported)
+        #endif
+        XCTAssertFalse(appStoreUpdater.isSupported)
+        XCTAssertFalse(sideloadUpdater.currentShortVersion.isEmpty)
+        XCTAssertFalse(sideloadUpdater.currentBuildVersion.isEmpty)
+
+        func measureGeneralHeight(updater: AppUpdaterController) -> CGFloat {
+            let hosting = NSHostingView(
+                rootView: SettingsView(
+                    viewModel: vm,
+                    updater: updater,
+                    initialTab: .general,
+                    onOpenSignIn: {},
+                    onSignOut: {}
+                )
+                .environment(\.gquotaLanguage, .zhHant)
+            )
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize.height
+        }
+
+        let hiddenHeight = measureGeneralHeight(updater: appStoreUpdater)
+        XCTAssertTrue((320...465).contains(hiddenHeight), "General tab without Software Update card should stay compact (\(hiddenHeight))")
+
+        #if ENABLE_SPARKLE
+        let shownHeight = measureGeneralHeight(updater: sideloadUpdater)
+        XCTAssertGreaterThan(shownHeight, hiddenHeight + 60, "Software Update card should expand General tab when isSupported == true")
+
+        // Verify General tab (with Software Update card) fits without scrollview across en / zh-Hant / zh-Hans in Light & Dark
+        for locale in [AppLanguage.en, .zhHant, .zhHans] {
+            for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+                let hosting = NSHostingView(
+                    rootView: SettingsView(
+                        viewModel: vm,
+                        updater: sideloadUpdater,
+                        initialTab: .general,
+                        onOpenSignIn: {},
+                        onSignOut: {}
+                    )
+                    .environment(\.gquotaLanguage, locale)
+                )
+                hosting.appearance = NSAppearance(named: appearanceName)
+                hosting.layoutSubtreeIfNeeded()
+                let size = hosting.fittingSize
+                XCTAssertEqual(size.width, 520, accuracy: 2.0, "General tab width mismatch for \(locale.rawValue)")
+                XCTAssertTrue((420...590).contains(size.height), "General tab height \(size.height) out of range for \(locale.rawValue)")
+            }
+        }
+        #endif
     }
 
     func testPopoverDockedWindowPositionerUses10PtHorizontalGap() {

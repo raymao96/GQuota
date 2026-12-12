@@ -29,14 +29,24 @@ struct GQuotaMacApp: App {
 @MainActor
 final class GQuotaAppDelegate: NSObject, NSApplicationDelegate {
     let viewModel = QuotaAppViewModel()
-    private lazy var menuBarController = MenuBarPanelController(viewModel: viewModel)
+    private(set) var updaterController: AppUpdaterController?
+    private var menuBarController: MenuBarPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        menuBarController.start()
+        let updater = updaterController ?? AppUpdaterController()
+        self.updaterController = updater
+        let controller = menuBarController ?? MenuBarPanelController(viewModel: viewModel, updater: updater)
+        self.menuBarController = controller
+        controller.start()
     }
 
     func openSettings() {
-        menuBarController.openSettings()
+        if menuBarController == nil {
+            let updater = updaterController ?? AppUpdaterController()
+            self.updaterController = updater
+            menuBarController = MenuBarPanelController(viewModel: viewModel, updater: updater)
+        }
+        menuBarController?.openSettings()
     }
 }
 
@@ -109,6 +119,7 @@ private struct LiveMenuBarPopoverRoot: View {
 @MainActor
 final class MenuBarPanelController: NSObject {
     private let viewModel: QuotaAppViewModel
+    private let updater: AppUpdaterController
     private var statusItem: NSStatusItem?
     private var popoverPanel: MenuBarPopoverPanel?
     private var hostingView: AutoSizingPopoverHostingView<LiveMenuBarPopoverRoot>?
@@ -119,8 +130,9 @@ final class MenuBarPanelController: NSObject {
     nonisolated(unsafe) private var localMouseMonitor: Any?
     nonisolated(unsafe) private var localKeyMonitor: Any?
 
-    init(viewModel: QuotaAppViewModel) {
+    init(viewModel: QuotaAppViewModel, updater: AppUpdaterController) {
         self.viewModel = viewModel
+        self.updater = updater
         super.init()
     }
 
@@ -341,6 +353,7 @@ final class MenuBarPanelController: NSObject {
         if settingsWindow == nil {
             let rootView = SettingsView(
                 viewModel: viewModel,
+                updater: updater,
                 onOpenSignIn: { [weak self] in self?.openSignIn() },
                 onSignOut: { [weak self] in
                     self?.closeSignInWindow()
