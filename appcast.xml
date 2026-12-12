@@ -1,9 +1,17 @@
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
-    <title>GQuota Updates</title>
+    <title>GQuota</title>
     <link>https://raymao96.github.io/GQuota/appcast.xml</link>
-    <description>GQuota macOS release feed</description>
+    <description>GQuota macOS updates</description>
     <language>en</language>
+    <item>
+      <title>Version 1.0.0 (v1.0.0)</title>
+      <link>https://github.com/raymao96/GQuota/releases/tag/v1.0.0</link>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <pubDate>Sat, 12 Dec 2026 10:38:41 +0000</pubDate>
+      <enclosure url="https://github.com/raymao96/GQuota/releases/download/v1.0.0/GQuota-v1.0.0-macOS.zip" sparkle:edSignature="LQ5cru1puiGjKRYB9pI4fMkc2TOfLP9oRhs/ysqs9vBqQy6i0Kc1bc8zg1uEQ9SjACB+T76R2v7a17XHW4HGCw==" length="4424823" type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
