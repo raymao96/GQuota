@@ -45,13 +45,21 @@ targets:
     info:
       path: Apps/GQuotaMac/Info.plist
       properties:
+        CFBundleLocalizations:
+          - en
+          - zh-Hant
+          - zh-Hans
         CFBundleDisplayName: GQuota
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSUIElement: true
-        NSHumanReadableCopyright: "Copyright © 2026 GQuota Contributors. Licensed under AGPL-3.0."
-        GQuotaAppGroupIdentifier: $(APP_GROUP_ID)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes:
+              - gquota
+        NSHumanReadableCopyright: "© 2026 RayStack · AGPL-3.0"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         SUFeedURL: $(SPARKLE_FEED_URL)
@@ -65,9 +73,7 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.bookmarks.app-scope: true
-        com.apple.security.files.user-selected.read-only: true
-        com.apple.security.application-groups:
-          - $(APP_GROUP_ID)
+        com.apple.security.files.user-selected.read-write: true
         com.apple.security.temporary-exception.mach-lookup.global-name:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
@@ -84,8 +90,6 @@ targets:
         product: GQuotaUI
       - package: Sparkle
         product: Sparkle
-      - target: GQuotaMacWidget
-        embed: true
     scheme:
       buildImplicitDependencies: false
       testTargets:
@@ -112,8 +116,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSUIElement: true
-        NSHumanReadableCopyright: "Copyright © 2026 GQuota Contributors. Licensed under AGPL-3.0."
-        GQuotaAppGroupIdentifier: $(APP_GROUP_ID)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes:
+              - gquota
+        NSHumanReadableCopyright: "© 2026 RayStack · AGPL-3.0"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     entitlements:
@@ -122,9 +130,7 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.bookmarks.app-scope: true
-        com.apple.security.files.user-selected.read-only: true
-        com.apple.security.application-groups:
-          - $(APP_GROUP_ID)
+        com.apple.security.files.user-selected.read-write: true
     settings:
       base:
         PRODUCT_NAME: GQuotaAppStore
@@ -139,43 +145,6 @@ targets:
         product: GQuotaCore
       - package: GQuotaCore
         product: GQuotaUI
-      - target: GQuotaMacWidget
-        embed: true
-
-  GQuotaMacWidget:
-    type: app-extension
-    platform: macOS
-    deploymentTarget: "14.0"
-    sources:
-      - path: Apps/GQuotaMacWidget
-    info:
-      path: Apps/GQuotaMacWidget/Info.plist
-      properties:
-        CFBundleDisplayName: GQuota Widget
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
-        GQuotaAppGroupIdentifier: $(APP_GROUP_ID)
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    entitlements:
-      path: Apps/GQuotaMacWidget/GQuotaMacWidget.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        com.apple.security.application-groups:
-          - $(APP_GROUP_ID)
-    settings:
-      base:
-        PRODUCT_NAME: GQuotaMacWidget
-        PRODUCT_BUNDLE_IDENTIFIER: $(PRODUCT_BUNDLE_IDENTIFIER_PREFIX).mac.widget
-        SKIP_INSTALL: true
-    dependencies:
-      - package: GQuotaCore
-        product: GQuotaCore
-      - package: GQuotaCore
-        product: GQuotaUI
-      - sdk: WidgetKit.framework
-      - sdk: SwiftUI.framework
 
   GQuotaMacTests:
     type: bundle.unit-test

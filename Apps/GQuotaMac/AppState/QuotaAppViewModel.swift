@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
-import WidgetKit
 import AppKit
+import UserNotifications
 import GQuotaCore
 import GQuotaUI
 
@@ -17,6 +17,22 @@ public final class QuotaAppViewModel: ObservableObject {
     @Published public private(set) var hasAuthorizedLocalDirectory: Bool = false
     @Published public private(set) var menuBarImage: NSImage?
     @Published public private(set) var menuBarPercentageText: String?
+    @Published public var selectedDateRange: UsageDateRangeFilter = .thirtyDays
+    @Published public var selectedSourceFilter: UsageSourceFilter = .all
+    @Published public private(set) var quotaHistorySamples: [QuotaHistorySample] = []
+    @Published public private(set) var resetEvents: [QuotaResetEvent] = []
+    @Published public private(set) var sessions: [SessionTokenRecord] = []
+    @Published public private(set) var dailyBuckets: [DailyUsageBucket] = []
+    @Published public private(set) var currentMonthDailyBuckets: [DailyUsageBucket] = []
+    @Published public private(set) var monthlyBuckets: [MonthlyUsageBucket] = []
+    @Published public private(set) var modelSummaries: [ModelUsageSummary] = []
+    @Published public private(set) var projectSummaries: [ProjectUsageSummary] = []
+    @Published public private(set) var efficiencyMetrics: DashboardEfficiencyMetrics = .empty
+    @Published public private(set) var localSyncStatus: LocalArchiveSyncStatus = .empty
+    @Published public private(set) var pricingCatalogStatus: PricingCatalogStatus = PricingCatalogService.shared.status
+    @Published public private(set) var isRescanningLocalArchive: Bool = false
+    @Published public private(set) var isLocalOnlyMode: Bool = false
+    @Published public private(set) var localPopoverSummary: LocalUsagePopoverSummary = LocalUsagePopoverSummary()
     @Published public var backgroundIntervalMinutes: Double = 5 {
         didSet {
             throttleGuard.updateBackgroundInterval(backgroundIntervalMinutes * 60)
@@ -24,34 +40,46 @@ public final class QuotaAppViewModel: ObservableObject {
         }
     }
 
+    public static let dockIconStyleDefaultsKey = "gquota.dockIconStyle"
+
     public let sessionStore: GoogleSessionStore
+    public let historyStore: UsageHistoryStore
     private let snapshotStore: AppGroupSnapshotStore
+    private let userDefaults: UserDefaults
     private let geminiAdapter: any GeminiQuotaFetching
     private let antigravityAdapter: any AntigravityQuotaFetching
     private let connectRPCClient: any AntigravityConnectRPCFetching
     private let localTokenParser: LocalTokenParser
+    private let unexpectedResetNotifier: (@Sendable (QuotaResetEvent) -> Void)?
 
     private var throttleGuard = RefreshThrottleGuard()
     private var geminiSampler = RollingTrendSampler()
     private var antigravitySampler = RollingTrendSampler()
     private var backgroundTimer: Timer?
     private var cooldownTimer: Timer?
+    private var pendingSignOutTask: Task<Void, Never>?
     private var lastConnectRPCSummary: String = "<not probed>"
     private var lastConnectRPCStructure: String?
+    private var lastTierRedactedStructure: String?
 
     private let deviceName: String
 
     public convenience init(
         sessionStore: GoogleSessionStore = GoogleSessionStore(),
-        snapshotStore: AppGroupSnapshotStore = AppGroupSnapshotStore()
+        snapshotStore: AppGroupSnapshotStore = AppGroupSnapshotStore(),
+        historyStore: UsageHistoryStore = UsageHistoryStore()
     ) {
         self.init(
             sessionStore: sessionStore,
             snapshotStore: snapshotStore,
+            historyStore: historyStore,
             geminiAdapter: GeminiWebAdapterV1(sessionStore: sessionStore),
             antigravityAdapter: AntigravityWebAdapterV1(sessionStore: sessionStore),
             connectRPCClient: AntigravityConnectRPCClient(),
             localTokenParser: LocalTokenParser(),
+            unexpectedResetNotifier: { event in
+                QuotaAppViewModel.dispatchUnexpectedResetNotification(event)
+            },
             startSideEffects: true
         )
     }
@@ -59,27 +87,46 @@ public final class QuotaAppViewModel: ObservableObject {
     init(
         sessionStore: GoogleSessionStore,
         snapshotStore: AppGroupSnapshotStore,
+        historyStore: UsageHistoryStore? = nil,
         geminiAdapter: any GeminiQuotaFetching,
         antigravityAdapter: any AntigravityQuotaFetching,
         connectRPCClient: any AntigravityConnectRPCFetching = UnavailableConnectRPCClient(),
         localTokenParser: LocalTokenParser = LocalTokenParser(),
+        userDefaults: UserDefaults = .standard,
+        unexpectedResetNotifier: (@Sendable (QuotaResetEvent) -> Void)? = nil,
         startSideEffects: Bool = false
     ) {
         self.sessionStore = sessionStore
         self.snapshotStore = snapshotStore
+        self.userDefaults = userDefaults
+        if let historyStore {
+            self.historyStore = historyStore
+        } else if let snapshotDir = try? snapshotStore.storageDirectoryURL() {
+            self.historyStore = UsageHistoryStore(baseDirectoryURL: snapshotDir.appendingPathComponent("UsageHistory", isDirectory: true))
+        } else {
+            self.historyStore = UsageHistoryStore()
+        }
         self.geminiAdapter = geminiAdapter
         self.antigravityAdapter = antigravityAdapter
         self.connectRPCClient = connectRPCClient
         self.localTokenParser = localTokenParser
+        self.unexpectedResetNotifier = unexpectedResetNotifier
         self.deviceName = Host.current().localizedName ?? "Mac"
         self.hasAuthorizedLocalDirectory = localTokenParser.hasAuthorizedBookmark
 
+        let defaultsDockIcon = userDefaults.string(forKey: Self.dockIconStyleDefaultsKey)
+            .flatMap(DockIconStyle.init(rawValue:))
+
         if let saved = try? snapshotStore.load() {
             let now = Date()
+            var restoredPreferences = saved.preferences
+            if restoredPreferences.dockIconStyle == .classic, let defaultsDockIcon, defaultsDockIcon != .classic {
+                restoredPreferences.dockIconStyle = defaultsDockIcon
+            }
             self.bundle = QuotaSnapshotBundle(
                 gemini: StaleEvaluator.applyingStaleIfNeeded(saved.gemini, at: now).withLocalTokens(.zero),
                 antigravity: StaleEvaluator.applyingStaleIfNeeded(saved.antigravity, at: now),
-                preferences: saved.preferences,
+                preferences: restoredPreferences,
                 isSignedIn: saved.isSignedIn,
                 isGeminiSignedIn: saved.isGeminiSignedIn,
                 isAntigravitySignedIn: saved.isAntigravitySignedIn,
@@ -92,7 +139,7 @@ public final class QuotaAppViewModel: ObservableObject {
             self.bundle = QuotaSnapshotBundle(
                 gemini: .unauthenticated(service: .gemini, device: deviceName),
                 antigravity: .unauthenticated(service: .antigravity, device: deviceName),
-                preferences: WidgetPreferences(),
+                preferences: WidgetPreferences(dockIconStyle: defaultsDockIcon ?? .classic),
                 isSignedIn: false,
                 isGeminiSignedIn: false,
                 isAntigravitySignedIn: false
@@ -100,11 +147,13 @@ public final class QuotaAppViewModel: ObservableObject {
         }
 
         updateMenuBarPresentation()
+        reloadDashboardAnalytics()
         if startSideEffects {
             startLocalWatcher()
             rescheduleBackgroundTimer()
 
             Task {
+                await refreshPricingCatalog()
                 await syncSessionStateOnLaunch()
             }
         }
@@ -136,6 +185,50 @@ public final class QuotaAppViewModel: ObservableObject {
         updatePreferences { $0.showMenuBarPercentage = show }
     }
 
+    public func setNotifyOnUnexpectedReset(_ enabled: Bool) {
+        updatePreferences { $0.notifyOnUnexpectedReset = enabled }
+        if enabled {
+            Self.requestNotificationPermissionIfNeeded()
+        }
+    }
+
+    public func setShowInDock(_ show: Bool) {
+        updatePreferences { $0.showInDock = show }
+    }
+
+    public func setDockIconStyle(_ style: DockIconStyle) {
+        userDefaults.set(style.rawValue, forKey: Self.dockIconStyleDefaultsKey)
+        updatePreferences { $0.dockIconStyle = style }
+    }
+
+    public func setDateRange(_ range: UsageDateRangeFilter) {
+        selectedDateRange = range
+        reloadDashboardAnalytics()
+    }
+
+    public func setSourceFilter(_ source: UsageSourceFilter) {
+        selectedSourceFilter = source
+        reloadDashboardAnalytics()
+    }
+
+    public func setSubscriptionPlan(_ plan: SubscriptionPlanPreset, customFeeUSD: Double? = nil) {
+        updatePreferences { prefs in
+            prefs.selectManualSubscriptionPlan(plan, customFeeUSD: customFeeUSD)
+        }
+    }
+
+    public func setSubscriptionMonthlyFeeUSD(_ feeUSD: Double) {
+        updatePreferences { prefs in
+            prefs.setManualCustomMonthlyFeeUSD(feeUSD)
+        }
+    }
+
+    public func enableAutomaticSubscriptionPlanDetection() {
+        updatePreferences { prefs in
+            prefs.enableAutomaticSubscriptionPlanDetection()
+        }
+    }
+
     private func updatePreferences(_ mutate: (inout WidgetPreferences) -> Void) {
         var prefs = bundle.preferences
         mutate(&prefs)
@@ -151,7 +244,7 @@ public final class QuotaAppViewModel: ObservableObject {
             accountDisplayLabel: bundle.accountDisplayLabel,
             updatedAt: Date()
         )
-        persistAndNotifyWidgets()
+        persistSnapshotAndUpdateMenuBar()
     }
 
     // MARK: - Unified Local Web Session Auth & Refresh
@@ -174,8 +267,12 @@ public final class QuotaAppViewModel: ObservableObject {
                 isAntigravitySignedIn: false,
                 updatedAt: now
             )
-            persistAndNotifyWidgets()
+            persistSnapshotAndUpdateMenuBar()
         }
+    }
+
+    public func enterLocalOnlyMode() {
+        isLocalOnlyMode = true
     }
 
     public func handleSignInCompleted() {
@@ -188,6 +285,9 @@ public final class QuotaAppViewModel: ObservableObject {
         let hasCookies = await sessionStore.hasActiveSessionCookies()
         throttleGuard.clearHalt()
         let now = Date()
+        if hasCookies {
+            isLocalOnlyMode = false
+        }
         bundle = QuotaSnapshotBundle(
             gemini: bundle.gemini,
             antigravity: bundle.antigravity,
@@ -205,28 +305,42 @@ public final class QuotaAppViewModel: ObservableObject {
             isRefreshingAntigravity = true
             await performRefresh(isManual: true, bypassCooldown: true)
         } else {
-            persistAndNotifyWidgets()
+            persistSnapshotAndUpdateMenuBar()
         }
     }
 
     public func signOutGoogle() {
-        Task {
+        pendingSignOutTask?.cancel()
+        pendingSignOutTask = Task {
             await performSignOutGoogle()
         }
+    }
+
+    public func waitForPendingSignOut() async {
+        await pendingSignOutTask?.value
+        pendingSignOutTask = nil
     }
 
     func performSignOutGoogle() async {
         await sessionStore.signOutAndClearSession()
         throttleGuard.recordAuthRequired()
+        lastTierRedactedStructure = nil
+        isLocalOnlyMode = false
         let now = Date()
         let nextGemini = QuotaSnapshot.unauthenticated(service: .gemini, now: now, device: deviceName)
         let nextAgy = QuotaSnapshot.unauthenticated(service: .antigravity, now: now, device: deviceName)
             .withLocalTokens(bundle.antigravity.localTokens)
 
+        var nextPrefs = bundle.preferences
+        nextPrefs.detectedSubscriptionPlan = nil
+        nextPrefs.subscriptionPlanSource = .automatic
+        nextPrefs.subscriptionPlan = .googleAIPro
+        nextPrefs.subscriptionMonthlyFeeUSD = SubscriptionPlanPreset.googleAIPro.defaultMonthlyFeeUSD
+
         bundle = QuotaSnapshotBundle(
             gemini: nextGemini,
             antigravity: nextAgy,
-            preferences: bundle.preferences,
+            preferences: nextPrefs,
             isSignedIn: false,
             isGeminiSignedIn: false,
             isAntigravitySignedIn: false,
@@ -236,12 +350,23 @@ public final class QuotaAppViewModel: ObservableObject {
             updatedAt: now
         )
         statusMessage = GQuotaL10n.string(.statusSignedOut)
-        persistAndNotifyWidgets()
+        persistSnapshotAndUpdateMenuBar()
     }
 
     public func requestManualRefresh() {
         Task {
+            await refreshPricingCatalog()
             await performRefresh(isManual: true)
+        }
+    }
+
+    public func refreshPricingCatalog() async {
+        let previousVersion = pricingCatalogStatus.version
+        let updated = await PricingCatalogService.shared.refreshFromRemoteIfConfigured()
+        pricingCatalogStatus = updated
+        if updated.version != previousVersion {
+            localTokenParser.clearCache()
+            await refreshLocalTokensOnly(forceRescan: true)
         }
     }
 
@@ -274,8 +399,8 @@ public final class QuotaAppViewModel: ObservableObject {
         }
 
         // Local files strictly supply Antigravity numeric local token counts only (Gemini web has no local token archive).
-        let dirURL = localTokenParser.resolveDirectoryURL()
-        let breakdown = localTokenParser.readBreakdown(from: dirURL, referenceDate: now)
+        let authorizedDirURL = localTokenParser.resolveAuthorizedDirectoryURL()
+        let breakdown = authorizedDirURL.flatMap { localTokenParser.readBreakdown(from: $0, referenceDate: now) }
         let geminiLocalTokens: LocalTokens = .zero
         let desktopTokens = breakdown?.combined ?? .zero
 
@@ -308,10 +433,17 @@ public final class QuotaAppViewModel: ObservableObject {
             let resolved = self.resolveGeminiSnapshot(outcome: outcome, cliTokens: geminiLocalTokens, now: now)
             let geminiSignedIn = shouldAttemptSignedInProbe && (outcome != nil) && (outcome?.requiresAuth != true)
             let anySignedIn = geminiSignedIn || self.bundle.isAntigravitySignedIn
+            var nextPrefs = self.bundle.preferences
+            if let detected = outcome?.detectedPlan, agyOutcome?.detectedPlan == nil {
+                nextPrefs.applyDetectedSubscriptionPlan(detected)
+            }
+            if let planDiag = outcome?.redactedPlanDiagnostic, (agyOutcome?.redactedPlanDiagnostic == nil && self.lastTierRedactedStructure == nil) {
+                self.lastTierRedactedStructure = planDiag
+            }
             self.bundle = QuotaSnapshotBundle(
                 gemini: resolved.snapshot,
                 antigravity: self.bundle.antigravity,
-                preferences: self.bundle.preferences,
+                preferences: nextPrefs,
                 isSignedIn: anySignedIn,
                 isGeminiSignedIn: geminiSignedIn,
                 isAntigravitySignedIn: self.bundle.isAntigravitySignedIn,
@@ -321,14 +453,14 @@ public final class QuotaAppViewModel: ObservableObject {
                 updatedAt: now
             )
             self.isRefreshingGemini = false
-            self.persistAndNotifyWidgets()
+            self.persistSnapshotAndUpdateMenuBar()
         }
 
         let agyTask = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isRefreshingAntigravity = false }
             let fetched = await self.fetchAntigravityOutcome(
-                dirURL: dirURL,
+                dirURL: authorizedDirURL,
                 hasCookiesBefore: hasCookiesBefore,
                 shouldAttemptWebFetch: shouldAttemptSignedInProbe,
                 previousGemini: previousGemini,
@@ -342,10 +474,17 @@ public final class QuotaAppViewModel: ObservableObject {
             let resolved = self.resolveAntigravitySnapshot(outcome: fetched.outcome, desktopTokens: desktopTokens, now: now)
             let agySignedIn = (shouldAttemptSignedInProbe || fetched.usedConnectRPC) && (fetched.outcome != nil) && (fetched.outcome?.requiresAuth != true)
             let anySignedIn = self.bundle.isGeminiSignedIn || agySignedIn
+            var nextPrefs = self.bundle.preferences
+            if let detected = fetched.outcome?.detectedPlan {
+                nextPrefs.applyDetectedSubscriptionPlan(detected)
+            }
+            if let planDiag = fetched.outcome?.redactedPlanDiagnostic {
+                self.lastTierRedactedStructure = planDiag
+            }
             self.bundle = QuotaSnapshotBundle(
                 gemini: self.bundle.gemini,
                 antigravity: resolved.snapshot,
-                preferences: self.bundle.preferences,
+                preferences: nextPrefs,
                 isSignedIn: anySignedIn,
                 isGeminiSignedIn: self.bundle.isGeminiSignedIn,
                 isAntigravitySignedIn: agySignedIn,
@@ -355,7 +494,7 @@ public final class QuotaAppViewModel: ObservableObject {
                 updatedAt: now
             )
             self.isRefreshingAntigravity = false
-            self.persistAndNotifyWidgets()
+            self.persistSnapshotAndUpdateMenuBar()
         }
 
         await geminiTask.value
@@ -378,6 +517,7 @@ public final class QuotaAppViewModel: ObservableObject {
         } else if !anySignedIn {
             throttleGuard.recordAuthRequired()
             if geminiOutcome?.requiresAuth == true || agyOutcome?.requiresAuth == true {
+                isLocalOnlyMode = false
                 statusMessage = GQuotaL10n.string(.statusSessionExpired)
             } else {
                 statusMessage = nil
@@ -395,10 +535,18 @@ public final class QuotaAppViewModel: ObservableObject {
             }
         }
 
+        var finalPreferences = bundle.preferences
+        if let detectedPlan = agyOutcome?.detectedPlan ?? geminiOutcome?.detectedPlan {
+            finalPreferences.applyDetectedSubscriptionPlan(detectedPlan)
+        }
+        if let planDiag = agyOutcome?.redactedPlanDiagnostic ?? geminiOutcome?.redactedPlanDiagnostic {
+            lastTierRedactedStructure = planDiag
+        }
+
         bundle = QuotaSnapshotBundle(
             gemini: resolvedGemini.snapshot,
             antigravity: resolvedAgy.snapshot,
-            preferences: bundle.preferences,
+            preferences: finalPreferences,
             isSignedIn: anySignedIn,
             isGeminiSignedIn: geminiSignedInNow,
             isAntigravitySignedIn: agySignedInNow,
@@ -407,7 +555,8 @@ public final class QuotaAppViewModel: ObservableObject {
             accountDisplayLabel: anySignedIn ? GQuotaL10n.string(.accountLocalSessionLabel) : nil,
             updatedAt: now
         )
-        persistAndNotifyWidgets()
+        recordQuotaSampleAndDetectResets(for: bundle, at: now)
+        persistSnapshotAndUpdateMenuBar()
     }
 
     private func resolveGeminiSnapshot(
@@ -469,7 +618,7 @@ public final class QuotaAppViewModel: ObservableObject {
     }
 
     private func fetchAntigravityOutcome(
-        dirURL: URL,
+        dirURL: URL?,
         hasCookiesBefore: Bool,
         shouldAttemptWebFetch: Bool,
         previousGemini: QuotaSnapshot,
@@ -491,7 +640,7 @@ public final class QuotaAppViewModel: ObservableObject {
             }
 
             // 2. Optional macOS local Connect-RPC fallback if already authorized & running.
-            if localTokenParser.hasAuthorizedBookmark {
+            if let dirURL, localTokenParser.hasAuthorizedBookmark {
                 let rpcResult = await connectRPCClient.fetchQuota(
                     directoryURL: dirURL,
                     previousGemini: previousGemini,
@@ -532,10 +681,29 @@ public final class QuotaAppViewModel: ObservableObject {
     }
 
     /// Updates local token statistics only from `~/.gemini/antigravity`, strictly never synthesizing quota.
-    func refreshLocalTokensOnly(now: Date = Date()) async {
-        let dirURL = localTokenParser.resolveDirectoryURL()
-        let breakdown = localTokenParser.readBreakdown(from: dirURL, referenceDate: now)
-        let desktopTokens = breakdown?.combined ?? bundle.antigravity.localTokens
+    func refreshLocalTokensOnly(now: Date = Date(), forceRescan: Bool = false) async {
+        guard let dirURL = localTokenParser.resolveAuthorizedDirectoryURL() else {
+            localSyncStatus = .empty
+            reloadDashboardAnalytics(referenceDate: now)
+            persistSnapshotAndUpdateMenuBar()
+            return
+        }
+        let parser = localTokenParser
+        let scanResult = await Task.detached(priority: .utility) {
+            parser.scanArchive(from: dirURL, referenceDate: now, forceRescan: forceRescan)
+        }.value
+
+        let desktopTokens = scanResult.breakdown?.combined ?? bundle.antigravity.localTokens
+        localSyncStatus = scanResult.syncStatus
+
+        if !scanResult.sessions.isEmpty || !scanResult.archiveDailyBuckets.isEmpty {
+            try? historyStore.saveSessions(
+                scanResult.sessions,
+                archiveDailyBuckets: scanResult.archiveDailyBuckets,
+                referenceDate: now
+            )
+        }
+        reloadDashboardAnalytics(referenceDate: now)
 
         bundle = QuotaSnapshotBundle(
             gemini: bundle.gemini.withLocalTokens(.zero),
@@ -549,7 +717,153 @@ public final class QuotaAppViewModel: ObservableObject {
             accountDisplayLabel: bundle.accountDisplayLabel,
             updatedAt: now
         )
-        persistAndNotifyWidgets()
+        refreshLocalPopoverSummary(referenceDate: now)
+        persistSnapshotAndUpdateMenuBar()
+    }
+
+    /// Forces a full rescan of local Antigravity archives and refreshes Dashboard state.
+    public func rescanLocalArchive(force: Bool = true) {
+        guard !isRescanningLocalArchive else { return }
+        isRescanningLocalArchive = true
+        Task {
+            defer { isRescanningLocalArchive = false }
+            await refreshLocalTokensOnly(now: Date(), forceRescan: force)
+        }
+    }
+
+    public func reloadDashboardAnalytics(referenceDate: Date = Date()) {
+        let snapshot = historyStore.dashboardAnalyticsSnapshot(
+            in: selectedDateRange,
+            sourceFilter: selectedSourceFilter,
+            referenceDate: referenceDate
+        )
+        quotaHistorySamples = snapshot.quotaSamples
+        resetEvents = snapshot.resetEvents
+        sessions = snapshot.sessions
+        dailyBuckets = snapshot.dailyBuckets
+        currentMonthDailyBuckets = snapshot.currentMonthDailyBuckets
+        monthlyBuckets = snapshot.monthlyBuckets
+        modelSummaries = snapshot.modelSummaries
+        projectSummaries = snapshot.projectSummaries
+        efficiencyMetrics = snapshot.efficiencyMetrics
+        refreshLocalPopoverSummary(referenceDate: referenceDate)
+    }
+
+    private func refreshLocalPopoverSummary(referenceDate: Date = Date()) {
+        let thirtyDayMetrics: DashboardEfficiencyMetrics
+        if selectedDateRange == .thirtyDays && selectedSourceFilter == .all {
+            thirtyDayMetrics = efficiencyMetrics
+        } else {
+            thirtyDayMetrics = historyStore.dashboardAnalyticsSnapshot(
+                in: .thirtyDays,
+                sourceFilter: .all,
+                referenceDate: referenceDate
+            ).efficiencyMetrics
+        }
+        localPopoverSummary = LocalUsagePopoverSummary(
+            todayTokens: bundle.antigravity.localTokens.todayTokens,
+            weekTokens: bundle.antigravity.localTokens.weekTokens,
+            thirtyDayCostUSD: thirtyDayMetrics.totalEstimatedCostUSD,
+            cacheHitRate: thirtyDayMetrics.cacheHitRate
+        )
+    }
+
+    public func dashboardPresentationData(referenceDate: Date = Date()) -> DashboardPresentationData {
+        DashboardPresentationData(
+            bundle: bundle,
+            selectedRange: selectedDateRange,
+            selectedSource: selectedSourceFilter,
+            hasAuthorizedLocalDirectory: hasAuthorizedLocalDirectory,
+            syncStatus: localSyncStatus,
+            efficiency: efficiencyMetrics,
+            dailyBuckets: dailyBuckets,
+            currentMonthDailyBuckets: currentMonthDailyBuckets,
+            monthlyBuckets: monthlyBuckets,
+            modelSummaries: modelSummaries,
+            projectSummaries: projectSummaries,
+            sessions: sessions,
+            quotaSamples: quotaHistorySamples,
+            resetEvents: resetEvents,
+            isRescanning: isRescanningLocalArchive,
+            isRefreshingQuota: isRefreshing,
+            referenceDate: referenceDate
+        )
+    }
+
+    public func clearLocalUsageHistory() {
+        try? historyStore.clearAll()
+        localTokenParser.clearCache()
+        localSyncStatus = .empty
+        reloadDashboardAnalytics()
+    }
+
+    public func exportUsageJSONData() -> Data? {
+        try? DiagnosticsExporter.exportUsageJSON(
+            range: selectedDateRange,
+            efficiency: efficiencyMetrics,
+            daily: dailyBuckets,
+            models: modelSummaries,
+            projects: projectSummaries,
+            sessions: sessions
+        )
+    }
+
+    public func exportUsageCSVString() -> String {
+        DiagnosticsExporter.exportUsageCSV(daily: dailyBuckets)
+    }
+
+    private func recordQuotaSampleAndDetectResets(for newBundle: QuotaSnapshotBundle, at now: Date) {
+        let sample = QuotaHistorySample(bundle: newBundle, timestamp: now)
+        let hasAnyQuota = sample.geminiFiveHourRemaining != nil
+            || sample.geminiWeeklyRemaining != nil
+            || sample.antigravityFiveHourRemaining != nil
+            || sample.antigravityWeeklyRemaining != nil
+        guard hasAnyQuota else { return }
+
+        let previous = historyStore.latestQuotaSample()
+        let events = QuotaResetDetector.detectResets(previous: previous, current: sample)
+        _ = try? historyStore.recordQuotaSample(sample, resetEvents: events)
+
+        if !events.isEmpty {
+            if newBundle.preferences.notifyOnUnexpectedReset {
+                for event in events where event.kind == .unexpected {
+                    unexpectedResetNotifier?(event)
+                }
+            }
+            reloadDashboardAnalytics(referenceDate: now)
+        } else {
+            quotaHistorySamples = historyStore.quotaSamples(in: selectedDateRange, referenceDate: now)
+        }
+    }
+
+    nonisolated private static func requestNotificationPermissionIfNeeded() {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    nonisolated private static func dispatchUnexpectedResetNotification(_ event: QuotaResetEvent) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = GQuotaL10n.format(.notificationUnexpectedResetTitleFormat, event.service.displayName)
+            let windowLabel = event.window == .fiveHour
+                ? GQuotaL10n.string(.dashboardResetWindow5H)
+                : GQuotaL10n.string(.dashboardResetWindowWeek)
+            content.body = GQuotaL10n.format(
+                .notificationUnexpectedResetBodyFormat,
+                event.service.displayName,
+                windowLabel,
+                TokenFormatter.formatPercent(event.previousRemainingRatio),
+                TokenFormatter.formatPercent(event.newRemainingRatio)
+            )
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: "gquota-reset-\(event.id.uuidString)", content: content, trigger: nil)
+            center.add(request)
+        }
     }
 
     // MARK: - Sandbox Folder Authorization (Token Counts Only)
@@ -587,6 +901,14 @@ public final class QuotaAppViewModel: ObservableObject {
     }
 
     public func buildRedactedDiagnosticReport() -> String {
+        DiagnosticsExporter.buildRedactedDiagnosticsReport(context: makeDiagnosticsContext())
+    }
+
+    public func buildRedactedDiagnosticsJSONData() -> Data? {
+        try? DiagnosticsExporter.buildRedactedDiagnosticsJSON(context: makeDiagnosticsContext())
+    }
+
+    private func makeDiagnosticsContext() -> DiagnosticsExporter.DiagnosticsContext {
         let geminiIntercept = geminiAdapter.lastGraphQLInterceptSummary ?? "<no GraphQL intercept yet>"
         let geminiStruct = geminiAdapter.lastRedactedStructure ?? "<no Gemini fetch yet>"
 
@@ -594,36 +916,40 @@ public final class QuotaAppViewModel: ObservableObject {
         let agyHTTP = antigravityAdapter.lastObservedHTTPStatus.map(String.init) ?? "<none>"
         let agyStruct = lastConnectRPCStructure ?? antigravityAdapter.lastRedactedStructure ?? "<no Antigravity fetch yet>"
 
-        let resolvedDir = localTokenParser.resolveDirectoryURL()
-        let agyPath = resolvedDir.appendingPathComponent("token_usage_archive_v2.json").path
-        let agyExists = FileManager.default.fileExists(atPath: agyPath)
+        let agyExists: Bool
+        if let resolvedDir = localTokenParser.resolveAuthorizedDirectoryURL() {
+            let agyPath = resolvedDir.appendingPathComponent("token_usage_archive_v2.json").path
+            agyExists = FileManager.default.fileExists(atPath: agyPath)
+        } else {
+            agyExists = false
+        }
 
-        return """
-        GQuota Redacted Diagnostics (Schema v\(QuotaSnapshot.currentSchemaVersion))
-        - Google Web Session SignedIn: \(bundle.isSignedIn)
-        - Gemini SignedIn: \(bundle.isGeminiSignedIn)
-        - Gemini DataSource: \(bundle.gemini.dataSource.rawValue)
-        - Gemini Error: \(bundle.geminiErrorDetail ?? "<none>")
-        - Gemini GraphQL Intercept: \(geminiIntercept)
-        - Gemini Redacted Structure:
-        \(geminiStruct)
-        - Antigravity SignedIn: \(bundle.isAntigravitySignedIn)
-        - Antigravity DataSource: \(bundle.antigravity.dataSource.rawValue)
-        - Antigravity Connect-RPC: \(lastConnectRPCSummary)
-        - Antigravity HTTP Status: \(agyHTTP)
-        - Antigravity Error: \(bundle.antigravityErrorDetail ?? "<none>")
-        - Antigravity Web Intercept: \(agyIntercept)
-        - Antigravity Redacted Structure:
-        \(agyStruct)
-        - Local Token Archive Present (Tokens Only): \(agyExists)
-        """
+        let info = Bundle.main.infoDictionary
+        let version = (info?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        let build = (info?["CFBundleVersion"] as? String) ?? "1"
+
+        return DiagnosticsExporter.DiagnosticsContext(
+            appVersion: version,
+            appBuild: build,
+            bundle: bundle,
+            syncStatus: localSyncStatus,
+            recentResetEvents: resetEvents,
+            geminiInterceptSummary: geminiIntercept,
+            geminiRedactedStructure: geminiStruct,
+            agyInterceptSummary: agyIntercept,
+            agyHTTPStatus: agyHTTP,
+            agyRedactedStructure: agyStruct,
+            connectRPCSummary: lastConnectRPCSummary,
+            tierRedactedStructure: lastTierRedactedStructure ?? "<none>",
+            localArchivePresent: agyExists,
+            homeDirectoryPath: LocalTokenParser.realUserHomeDirectoryURL.path
+        )
     }
 
     // MARK: - Persistence & Timers
 
-    private func persistAndNotifyWidgets() {
+    private func persistSnapshotAndUpdateMenuBar() {
         try? snapshotStore.save(bundle)
-        WidgetCenter.shared.reloadAllTimelines()
         updateMenuBarPresentation()
     }
 
@@ -648,7 +974,8 @@ public final class QuotaAppViewModel: ObservableObject {
     }
 
     private func startLocalWatcher() {
-        localTokenParser.startWatching { [weak self] in
+        guard let dirURL = localTokenParser.resolveAuthorizedDirectoryURL() else { return }
+        localTokenParser.startWatching(directoryURL: dirURL) { [weak self] in
             Task { @MainActor [weak self] in
                 await self?.refreshLocalTokensOnly()
             }

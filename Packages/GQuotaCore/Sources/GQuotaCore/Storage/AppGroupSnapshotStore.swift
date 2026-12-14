@@ -1,7 +1,7 @@
 import Foundation
 
-/// Persists and reads pure numeric `QuotaSnapshotBundle` (`snapshot.json`) in the App Group shared container
-/// with automatic fallback to Application Support during unsigned local development or CLI tests.
+/// Persists and reads pure numeric `QuotaSnapshotBundle` (`snapshot.json`) in the app's own
+/// Application Support container (`GQuota/`), avoiding App Group TCC prompts on macOS 15+.
 public final class AppGroupSnapshotStore: Sendable {
     public static let defaultAppGroupID = "group.io.github.gquota.shared"
     public static let snapshotFileName = "snapshot.json"
@@ -10,7 +10,7 @@ public final class AppGroupSnapshotStore: Sendable {
     private let overrideDirectoryURL: URL?
 
     public init(
-        appGroupID: String = AppGroupSnapshotStore.resolvedAppGroupID(),
+        appGroupID: String = AppGroupSnapshotStore.defaultAppGroupID,
         overrideDirectoryURL: URL? = nil
     ) {
         self.appGroupID = appGroupID
@@ -18,23 +18,13 @@ public final class AppGroupSnapshotStore: Sendable {
     }
 
     public static func resolvedAppGroupID(bundle: Bundle = .main) -> String {
-        if let raw = bundle.object(forInfoDictionaryKey: "GQuotaAppGroupIdentifier") as? String {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty && !trimmed.contains("$(") {
-                return trimmed
-            }
-        }
-        return defaultAppGroupID
+        defaultAppGroupID
     }
 
-    /// Resolves the storage directory (override -> App Group container -> Application Support fallback).
+    /// Resolves the storage directory (override -> app's Application Support/GQuota).
     public func storageDirectoryURL() throws -> URL {
         if let overrideDirectoryURL {
             return overrideDirectoryURL
-        }
-
-        if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
-            return containerURL
         }
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

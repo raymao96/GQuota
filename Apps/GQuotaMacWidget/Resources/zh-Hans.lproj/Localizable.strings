@@ -1,3 +1,0 @@
-/* 简体中文 (zh-Hans) - GQuotaMacWidget */
-"widget.display_name" = "GQuota 配额监控";
-"widget.description" = "以条形或圆环样式监控 Gemini 与 Antigravity 的 5 小时／每周配额。";

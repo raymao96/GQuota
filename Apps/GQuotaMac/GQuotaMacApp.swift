@@ -13,6 +13,14 @@ struct GQuotaMacApp: App {
             EmptyView()
         }
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button(GQuotaL10n.string(.menuAboutGQuota)) {
+                    let delegate = appDelegate
+                    Task { @MainActor in
+                        delegate.openAboutPanel()
+                    }
+                }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button(GQuotaL10n.string(.popoverSettings)) {
                     let delegate = appDelegate
@@ -22,31 +30,228 @@ struct GQuotaMacApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+            CommandGroup(after: .appSettings) {
+                Button(GQuotaL10n.string(.popoverOpenDashboard)) {
+                    let delegate = appDelegate
+                    Task { @MainActor in
+                        delegate.openDashboard()
+                    }
+                }
+                .keyboardShortcut("d", modifiers: .command)
+            }
         }
     }
 }
 
 @MainActor
 final class GQuotaAppDelegate: NSObject, NSApplicationDelegate {
-    let viewModel = QuotaAppViewModel()
+    let viewModel: QuotaAppViewModel
     private(set) var updaterController: AppUpdaterController?
+    private(set) var launchAtLoginController: LaunchAtLoginController
     private var menuBarController: MenuBarPanelController?
+    private var dockObservation: AnyCancellable?
+    private var dockIconObservation: AnyCancellable?
+    private var lastAppliedActivationPolicy: NSApplication.ActivationPolicy?
+    private var lastAppliedDockIconStyle: DockIconStyle?
+    private let applyActivationPolicy: (NSApplication.ActivationPolicy) -> Void
+    private let applyDockIcon: (DockIconStyle) -> Void
+
+    override convenience init() {
+        self.init(
+            viewModel: Self.makeDefaultViewModel(),
+            applyActivationPolicy: { policy in
+                NSApp.setActivationPolicy(policy)
+            },
+            applyDockIcon: { style in
+                Self.applySystemDockIcon(style)
+            }
+        )
+    }
+
+    static func dockIconImage(for style: DockIconStyle) -> NSImage? {
+        NSImage(named: NSImage.Name(style.assetName))
+            ?? NSImage(named: NSImage.applicationIconName)
+    }
+
+    static func applySystemDockIcon(_ style: DockIconStyle) {
+        if style == .classic {
+            NSApplication.shared.applicationIconImage = nil
+        } else if let image = NSImage(named: NSImage.Name(style.assetName)) {
+            NSApplication.shared.applicationIconImage = image
+        } else {
+            NSApplication.shared.applicationIconImage = nil
+        }
+    }
+
+    private static func makeDefaultViewModel() -> QuotaAppViewModel {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            let testDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("GQuotaTestHost-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+            return QuotaAppViewModel(
+                sessionStore: sessionStore,
+                snapshotStore: AppGroupSnapshotStore(overrideDirectoryURL: testDir),
+                historyStore: UsageHistoryStore(baseDirectoryURL: testDir.appendingPathComponent("History", isDirectory: true)),
+                geminiAdapter: GeminiWebAdapterV1(sessionStore: sessionStore),
+                antigravityAdapter: AntigravityWebAdapterV1(sessionStore: sessionStore),
+                startSideEffects: false
+            )
+        }
+        return QuotaAppViewModel()
+    }
+
+    init(
+        viewModel: QuotaAppViewModel,
+        updaterController: AppUpdaterController? = nil,
+        launchAtLoginController: LaunchAtLoginController = .shared,
+        applyActivationPolicy: @escaping (NSApplication.ActivationPolicy) -> Void = { policy in
+            NSApp.setActivationPolicy(policy)
+        },
+        applyDockIcon: @escaping (DockIconStyle) -> Void = { style in
+            GQuotaAppDelegate.applySystemDockIcon(style)
+        }
+    ) {
+        self.viewModel = viewModel
+        self.updaterController = updaterController
+        self.launchAtLoginController = launchAtLoginController
+        self.applyActivationPolicy = applyActivationPolicy
+        self.applyDockIcon = applyDockIcon
+        super.init()
+    }
+
+    var isDashboardWindowVisible: Bool {
+        menuBarController?.isDashboardWindowVisible ?? false
+    }
+
+    var dashboardWindow: NSWindow? {
+        menuBarController?.dashboardWindow
+    }
+
+    var dashboardSelection: DashboardNavItem? {
+        menuBarController?.dashboardSelection
+    }
+
+    nonisolated static func isDashboardDeepLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "gquota" else { return false }
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        return host == "dashboard" || (host.isEmpty && (path == "/dashboard" || path == "dashboard"))
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let updater = updaterController ?? AppUpdaterController()
         self.updaterController = updater
-        let controller = menuBarController ?? MenuBarPanelController(viewModel: viewModel, updater: updater)
+        let controller = menuBarController ?? MenuBarPanelController(
+            viewModel: viewModel,
+            updater: updater,
+            launchAtLogin: launchAtLoginController
+        )
         self.menuBarController = controller
         controller.start()
+
+        syncActivationPolicy(showInDock: viewModel.bundle.preferences.showInDock)
+        syncDockIcon(style: viewModel.bundle.preferences.dockIconStyle)
+        observeDockPreference()
+
+        if viewModel.bundle.preferences.showInDock {
+            openDashboard()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag || !(menuBarController?.isDashboardWindowVisible ?? false) {
+            openDashboard()
+        }
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        _ = handleOpenURLs(urls)
+    }
+
+    @discardableResult
+    func handleOpenURLs(_ urls: [URL]) -> Bool {
+        guard urls.contains(where: Self.isDashboardDeepLink) else {
+            return false
+        }
+        openDashboard()
+        return true
+    }
+
+    func openAboutPanel() {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if let icon = Self.dockIconImage(for: viewModel.bundle.preferences.dockIconStyle) {
+            options[.applicationIcon] = icon
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: options)
     }
 
     func openSettings() {
+        ensureMenuBarController()
+        menuBarController?.openSettings()
+    }
+
+    func openDashboard() {
+        ensureMenuBarController()
+        menuBarController?.openDashboard()
+    }
+
+    func tearDownForTesting() {
+        dockObservation?.cancel()
+        dockObservation = nil
+        dockIconObservation?.cancel()
+        dockIconObservation = nil
+        menuBarController?.tearDownForTesting()
+        menuBarController = nil
+    }
+
+    private func observeDockPreference() {
+        dockObservation?.cancel()
+        dockObservation = viewModel.$bundle
+            .map(\.preferences.showInDock)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] showInDock in
+                self?.syncActivationPolicy(showInDock: showInDock)
+            }
+
+        dockIconObservation?.cancel()
+        dockIconObservation = viewModel.$bundle
+            .map(\.preferences.dockIconStyle)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] style in
+                self?.syncDockIcon(style: style)
+            }
+    }
+
+    private func syncActivationPolicy(showInDock: Bool) {
+        let targetPolicy: NSApplication.ActivationPolicy = showInDock ? .regular : .accessory
+        guard lastAppliedActivationPolicy != targetPolicy else { return }
+        lastAppliedActivationPolicy = targetPolicy
+        applyActivationPolicy(targetPolicy)
+        if showInDock, lastAppliedDockIconStyle != nil {
+            syncDockIcon(style: viewModel.bundle.preferences.dockIconStyle, force: true)
+        }
+    }
+
+    private func syncDockIcon(style: DockIconStyle, force: Bool = false) {
+        guard force || lastAppliedDockIconStyle != style else { return }
+        lastAppliedDockIconStyle = style
+        applyDockIcon(style)
+    }
+
+    private func ensureMenuBarController() {
         if menuBarController == nil {
             let updater = updaterController ?? AppUpdaterController()
             self.updaterController = updater
-            menuBarController = MenuBarPanelController(viewModel: viewModel, updater: updater)
+            menuBarController = MenuBarPanelController(
+                viewModel: viewModel,
+                updater: updater,
+                launchAtLogin: launchAtLoginController
+            )
         }
-        menuBarController?.openSettings()
     }
 }
 
@@ -69,44 +274,40 @@ private final class AutoSizingPopoverHostingView<Content: View>: NSHostingView<C
     }
 }
 
-private final class AutoSizingSettingsHostingView<Content: View>: NSHostingView<Content> {
-    var onFittingSizeChanged: ((NSSize) -> Void)?
-    private var lastReportedSize: NSSize = .zero
-
-    override func layout() {
-        super.layout()
-        let size = fittingSize
-        if abs(size.width - lastReportedSize.width) > 0.5 || abs(size.height - lastReportedSize.height) > 0.5 {
-            lastReportedSize = size
-            let callback = onFittingSizeChanged
-            Task { @MainActor in
-                callback?(size)
-            }
-        }
-    }
-}
 
 private struct LiveMenuBarPopoverRoot: View {
     @ObservedObject var viewModel: QuotaAppViewModel
     var onOpenSignIn: () -> Void
     var onSignOut: () -> Void
     var onOpenSettings: () -> Void
+    var onOpenDashboard: () -> Void
 
     var body: some View {
+        let isLocalModeRefresh = !viewModel.bundle.isSignedIn && viewModel.isLocalOnlyMode
         MenuBarPopoverContentView(
             bundle: viewModel.bundle,
-            isRefreshing: viewModel.isRefreshing,
+            isRefreshing: isLocalModeRefresh ? viewModel.isRescanningLocalArchive : viewModel.isRefreshing,
             isRefreshingGemini: viewModel.isRefreshingGemini,
             isRefreshingAntigravity: viewModel.isRefreshingAntigravity,
-            cooldownRemaining: viewModel.cooldownRemaining,
+            cooldownRemaining: isLocalModeRefresh ? 0 : viewModel.cooldownRemaining,
             statusMessage: viewModel.statusMessage,
             needsDirectoryAuth: viewModel.needsDirectoryAuth,
             useLiveRelativeText: false,
-            onRefresh: { viewModel.requestManualRefresh() },
+            isLocalOnlyMode: viewModel.isLocalOnlyMode,
+            localSummary: viewModel.localPopoverSummary,
+            onRefresh: {
+                if isLocalModeRefresh {
+                    viewModel.rescanLocalArchive(force: true)
+                } else {
+                    viewModel.requestManualRefresh()
+                }
+            },
             onSignIn: onOpenSignIn,
             onSignOut: onSignOut,
             onAuthorizeDirectory: { viewModel.authorizeLocalGeminiDirectory() },
-            onOpenSettings: onOpenSettings
+            onOpenSettings: onOpenSettings,
+            onOpenDashboard: onOpenDashboard,
+            onEnterLocalOnlyMode: { viewModel.enterLocalOnlyMode() }
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
@@ -120,19 +321,26 @@ private struct LiveMenuBarPopoverRoot: View {
 final class MenuBarPanelController: NSObject {
     private let viewModel: QuotaAppViewModel
     private let updater: AppUpdaterController
+    private let launchAtLogin: LaunchAtLoginController
     private var statusItem: NSStatusItem?
     private var popoverPanel: MenuBarPopoverPanel?
     private var hostingView: AutoSizingPopoverHostingView<LiveMenuBarPopoverRoot>?
-    private var settingsWindow: NSWindow?
     private var signInWindow: NSWindow?
+    private var isOpeningSignIn = false
+    private var dashboardController: DashboardWindowController?
     private var cancellables = Set<AnyCancellable>()
     nonisolated(unsafe) private var globalMouseMonitor: Any?
     nonisolated(unsafe) private var localMouseMonitor: Any?
     nonisolated(unsafe) private var localKeyMonitor: Any?
 
-    init(viewModel: QuotaAppViewModel, updater: AppUpdaterController) {
+    init(
+        viewModel: QuotaAppViewModel,
+        updater: AppUpdaterController,
+        launchAtLogin: LaunchAtLoginController = .shared
+    ) {
         self.viewModel = viewModel
         self.updater = updater
+        self.launchAtLogin = launchAtLogin
         super.init()
     }
 
@@ -237,7 +445,8 @@ final class MenuBarPanelController: NSObject {
                 self?.closeSignInWindow()
                 self?.viewModel.signOutGoogle()
             },
-            onOpenSettings: { [weak self] in self?.openSettings() }
+            onOpenSettings: { [weak self] in self?.openSettings() },
+            onOpenDashboard: { [weak self] in self?.openDashboard() }
         )
 
         let hosting = AutoSizingPopoverHostingView(rootView: root)
@@ -307,9 +516,6 @@ final class MenuBarPanelController: NSObject {
                 if let buttonWindow = self.statusItem?.button?.window, eventWindowNumber == buttonWindow.windowNumber {
                     return
                 }
-                if let settingsWindow = self.settingsWindow, settingsWindow.isVisible, eventWindowNumber == settingsWindow.windowNumber {
-                    return
-                }
                 if let signInWindow = self.signInWindow, signInWindow.isVisible, eventWindowNumber == signInWindow.windowNumber {
                     return
                 }
@@ -320,12 +526,18 @@ final class MenuBarPanelController: NSObject {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = event.keyCode
+            let hasCmd = event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command)
             let shouldConsume = MainActor.assumeIsolated {
-                if keyCode == 53,
-                   let panel = self?.popoverPanel,
-                   panel.isVisible,
-                   panel.isKeyWindow {
+                guard let panel = self?.popoverPanel, panel.isVisible, panel.isKeyWindow else {
+                    return false
+                }
+                if keyCode == 53 {
                     self?.closePopover()
+                    return true
+                }
+                // ⌘D opens Dashboard from popover
+                if hasCmd && keyCode == 2 {
+                    self?.openDashboard()
                     return true
                 }
                 return false
@@ -349,85 +561,122 @@ final class MenuBarPanelController: NSObject {
         }
     }
 
-    func openSettings() {
-        if settingsWindow == nil {
-            let rootView = SettingsView(
+    var isDashboardWindowVisible: Bool {
+        dashboardController?.isWindowVisible ?? false
+    }
+
+    var dashboardWindow: NSWindow? {
+        dashboardController?.window
+    }
+
+    var dashboardSelection: DashboardNavItem? {
+        dashboardController?.navigationState.selection
+    }
+
+    func openDashboard(initialTab: DashboardNavItem? = nil) {
+        closePopover()
+        if dashboardController == nil {
+            dashboardController = DashboardWindowController(
                 viewModel: viewModel,
                 updater: updater,
+                launchAtLogin: launchAtLogin,
+                onOpenSettings: { [weak self] in self?.openSettings() },
                 onOpenSignIn: { [weak self] in self?.openSignIn() },
                 onSignOut: { [weak self] in
                     self?.closeSignInWindow()
                     self?.viewModel.signOutGoogle()
                 }
             )
-            let hosting = AutoSizingSettingsHostingView(rootView: rootView)
-            hosting.layoutSubtreeIfNeeded()
-            let initialSize = hosting.fittingSize
-            let initialWidth = max(520, ceil(initialSize.width))
-            let initialHeight = max(260, ceil(initialSize.height > 0 ? initialSize.height : 430))
-
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight),
-                styleMask: [.titled, .closable, .miniaturizable],
-                backing: .buffered,
-                defer: false
-            )
-            window.contentView = hosting
-            window.title = GQuotaL10n.string(.settingsWindowTitle)
-            window.isReleasedWhenClosed = false
-            window.identifier = NSUserInterfaceItemIdentifier("settings")
-
-            hosting.onFittingSizeChanged = { [weak window] newSize in
-                guard let window, newSize.width > 0, newSize.height > 0 else { return }
-                let targetContentSize = NSSize(width: 520, height: ceil(newSize.height))
-                let targetFrameSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: targetContentSize)).size
-                let currentFrame = window.frame
-                guard abs(currentFrame.width - targetFrameSize.width) > 1
-                    || abs(currentFrame.height - targetFrameSize.height) > 1 else {
-                    return
-                }
-                var updatedFrame = currentFrame
-                let currentTopY = currentFrame.maxY
-                updatedFrame.size = targetFrameSize
-                updatedFrame.origin.y = currentTopY - targetFrameSize.height
-                if let visibleFrame = (window.screen ?? NSScreen.main)?.visibleFrame {
-                    updatedFrame.origin.y = max(visibleFrame.minY + 8, min(updatedFrame.origin.y, visibleFrame.maxY - targetFrameSize.height))
-                }
-                window.setFrame(updatedFrame, display: true, animate: window.isVisible)
-            }
-
-            settingsWindow = window
         }
+        dashboardController?.showAndActivate(initialTab: initialTab)
+    }
 
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
+    func tearDownForTesting() {
+        removeDismissMonitors()
+        cancellables.removeAll()
+        popoverPanel?.orderOut(nil)
+        popoverPanel?.close()
+        popoverPanel = nil
+        hostingView = nil
+        signInWindow?.orderOut(nil)
+        signInWindow?.close()
+        signInWindow = nil
+        dashboardController?.closeForTesting()
+        dashboardController = nil
+        if let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+            self.statusItem = nil
+        }
+    }
+
+    func openSettings() {
+        openDashboard(initialTab: .settings)
     }
 
     func openSignIn() {
-        if signInWindow == nil {
-            let rootView = GoogleSignInWindowView(
-                sessionStore: viewModel.sessionStore,
-                onSessionEstablished: { [weak self] in
-                    self?.viewModel.handleSignInCompleted()
-                },
-                onClose: { [weak self] in
-                    self?.closeSignInWindow()
-                }
-            )
-            let window = NSWindow(contentViewController: NSHostingController(rootView: rootView))
-            window.title = GQuotaL10n.string(.signInWindowTitle)
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 560, height: 700))
-            window.isReleasedWhenClosed = false
-            window.identifier = NSUserInterfaceItemIdentifier("google-signin")
-            signInWindow = window
+        if let existingWindow = signInWindow, existingWindow.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            existingWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard !isOpeningSignIn else { return }
+        isOpeningSignIn = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isOpeningSignIn = false }
+            await self.viewModel.waitForPendingSignOut()
+            self.presentFreshSignInWindow()
+        }
+    }
+
+    private func presentFreshSignInWindow() {
+        closeSignInWindow()
+        let rootView = GoogleSignInWindowView(
+            sessionStore: viewModel.sessionStore,
+            onSessionEstablished: { [weak self] in
+                self?.viewModel.handleSignInCompleted()
+            },
+            onClose: { [weak self] in
+                self?.closeSignInWindow()
+            }
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: rootView))
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.setContentSize(NSSize(width: 560, height: 700))
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier("google-signin")
+        signInWindow = window
+
+        window.title = GQuotaL10n.string(.signInWindowTitle)
+
+        // When opened from Dashboard / Settings (not from the Menu Bar popover),
+        // center the Sign-In window over the Dashboard window (or screen center).
+        let isPopoverVisible = popoverPanel?.isVisible == true
+        if !isPopoverVisible {
+            if let dashWin = dashboardController?.window, dashWin.isVisible {
+                let dashFrame = dashWin.frame
+                let winSize = window.frame.size
+                let screenFrame = (dashWin.screen ?? NSScreen.main)?.visibleFrame
+                    ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+                let rawX = dashFrame.midX - winSize.width / 2
+                let rawY = dashFrame.midY - winSize.height / 2
+                let clampedX = max(screenFrame.minX + 8, min(rawX, screenFrame.maxX - winSize.width - 8))
+                let clampedY = max(screenFrame.minY + 8, min(rawY, screenFrame.maxY - winSize.height - 8))
+                window.setFrameOrigin(NSPoint(x: round(clampedX), y: round(clampedY)))
+            } else {
+                window.center()
+            }
         }
 
         NSApp.activate(ignoringOtherApps: true)
-        signInWindow?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func closeSignInWindow() {
-        signInWindow?.close()
+        guard let window = signInWindow else { return }
+        window.contentViewController = nil
+        window.orderOut(nil)
+        window.close()
+        signInWindow = nil
     }
 }

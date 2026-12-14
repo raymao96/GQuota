@@ -46,6 +46,11 @@ final class QuotaSnapshotTests: XCTestCase {
         let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
         XCTAssertNil(try store.load())
 
+        // Default directory must reside in Application Support/GQuota (never Group Containers)
+        let defaultDir = try AppGroupSnapshotStore().storageDirectoryURL()
+        XCTAssertEqual(defaultDir.lastPathComponent, "GQuota")
+        XCTAssertFalse(defaultDir.path.contains("Group Containers"))
+
         let now = ISO8601DateFormatter().date(from: "2026-12-08T18:10:00Z")!
         let bundle = QuotaSnapshotBundle(
             gemini: .unauthenticated(service: .gemini, now: now, device: "TestMac"),
@@ -68,6 +73,7 @@ final class QuotaSnapshotTests: XCTestCase {
         // Default values
         let defaults = WidgetPreferences()
         XCTAssertFalse(defaults.showMenuBarPercentage)
+        XCTAssertFalse(defaults.showInDock)
         XCTAssertEqual(defaults.menuBarFocus, .geminiFiveHour)
 
         // Legacy JSON missing `showMenuBarPercentage` & using legacy `"gemini"` focus must decode cleanly
@@ -87,6 +93,7 @@ final class QuotaSnapshotTests: XCTestCase {
         XCTAssertFalse(decodedLegacy.showLocalTokens)
         XCTAssertEqual(decodedLegacy.menuBarFocus, .geminiFiveHour)
         XCTAssertFalse(decodedLegacy.showMenuBarPercentage)
+        XCTAssertFalse(decodedLegacy.showInDock)
 
         // Legacy `"bottleneck"` -> `.geminiFiveHour`, `"antigravity"` -> `.antigravityFiveHour`
         let bottleneckJSON = Data(#"{"menuBarFocus":"bottleneck"}"#.utf8)
@@ -97,11 +104,12 @@ final class QuotaSnapshotTests: XCTestCase {
         let decodedAgy = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: agyJSON)
         XCTAssertEqual(decodedAgy.menuBarFocus, .antigravityFiveHour)
 
-        // Round-trip when `showMenuBarPercentage` is true and new focus cases are used
-        let updated = WidgetPreferences(menuBarFocus: .antigravityWeekly, showMenuBarPercentage: true)
+        // Round-trip when `showMenuBarPercentage` & `showInDock` are true and new focus cases are used
+        let updated = WidgetPreferences(menuBarFocus: .antigravityWeekly, showMenuBarPercentage: true, showInDock: true)
         let encoded = try QuotaSnapshot.makeJSONEncoder().encode(updated)
         let decoded = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: encoded)
         XCTAssertTrue(decoded.showMenuBarPercentage)
+        XCTAssertTrue(decoded.showInDock)
         XCTAssertEqual(decoded.menuBarFocus, .antigravityWeekly)
     }
 
@@ -157,5 +165,97 @@ final class QuotaSnapshotTests: XCTestCase {
         XCTAssertEqual(degraded.dataSource, .stale)
         XCTAssertEqual(degraded.localTokens, updatedTokens)
         XCTAssertEqual(degraded.secondaryPool, secondary)
+    }
+
+    func testSubscriptionPlanAutoDetectAndManualOverridePreferences() throws {
+        var prefs = WidgetPreferences()
+        XCTAssertEqual(prefs.subscriptionPlanSource, .automatic)
+        XCTAssertNil(prefs.detectedSubscriptionPlan)
+        XCTAssertEqual(prefs.subscriptionPlan, .googleAIPro)
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 19.99, accuracy: 1e-6)
+
+        // Auto-detect applies Ultra ($249.99) when source is automatic
+        prefs.applyDetectedSubscriptionPlan(.googleAIUltra)
+        XCTAssertEqual(prefs.detectedSubscriptionPlan, .googleAIUltra)
+        XCTAssertEqual(prefs.subscriptionPlan, .googleAIUltra)
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 249.99, accuracy: 1e-6)
+
+        // Manual switch locks out subsequent auto-detect updates
+        prefs.selectManualSubscriptionPlan(.googleAIPro)
+        XCTAssertEqual(prefs.subscriptionPlanSource, .manual)
+        XCTAssertEqual(prefs.subscriptionPlan, .googleAIPro)
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 19.99, accuracy: 1e-6)
+
+        prefs.applyDetectedSubscriptionPlan(.googleAIUltra)
+        XCTAssertEqual(prefs.subscriptionPlan, .googleAIPro, "Manual plan must not be overwritten")
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 19.99, accuracy: 1e-6)
+        XCTAssertEqual(prefs.detectedSubscriptionPlan, .googleAIUltra)
+
+        // Custom monthly fee locks out subsequent auto-detect updates
+        prefs.setManualCustomMonthlyFeeUSD(45.0)
+        XCTAssertEqual(prefs.subscriptionPlanSource, .manual)
+        XCTAssertEqual(prefs.subscriptionPlan, .custom)
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 45.0, accuracy: 1e-6)
+
+        prefs.applyDetectedSubscriptionPlan(.freeOrPromo)
+        XCTAssertEqual(prefs.subscriptionPlan, .custom)
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 45.0, accuracy: 1e-6)
+        XCTAssertEqual(prefs.detectedSubscriptionPlan, .freeOrPromo)
+
+        // Switching back to automatic immediately applies latest detected plan
+        prefs.enableAutomaticSubscriptionPlanDetection()
+        XCTAssertEqual(prefs.subscriptionPlanSource, .automatic)
+        XCTAssertEqual(prefs.subscriptionPlan, .freeOrPromo)
+        XCTAssertEqual(prefs.subscriptionMonthlyFeeUSD, 0.0, accuracy: 1e-6)
+
+        // Legacy JSON compatibility: custom -> manual, preset -> automatic
+        let legacyCustomJSON = Data(#"{"subscriptionPlan":"custom","subscriptionMonthlyFeeUSD":30}"#.utf8)
+        let decodedCustom = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: legacyCustomJSON)
+        XCTAssertEqual(decodedCustom.subscriptionPlanSource, .manual)
+
+        let legacyProJSON = Data(#"{"subscriptionPlan":"google_ai_pro"}"#.utf8)
+        let decodedPro = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: legacyProJSON)
+        XCTAssertEqual(decodedPro.subscriptionPlanSource, .automatic)
+    }
+
+    func testDockIconStyleOrderCodableAndLocalization() throws {
+        // Strict 1-7 picker order
+        XCTAssertEqual(
+            DockIconStyle.allCases,
+            [.classic, .sunsetFlat, .sapphireGlass, .sunsetGlass, .ceramicMono, .auroraRing, .retroTerminal]
+        )
+
+        // Default is Classic
+        let defaults = WidgetPreferences()
+        XCTAssertEqual(defaults.dockIconStyle, .classic)
+
+        // Round-trip Codable
+        let custom = WidgetPreferences(showInDock: true, dockIconStyle: .retroTerminal)
+        let encoded = try QuotaSnapshot.makeJSONEncoder().encode(custom)
+        let decoded = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: encoded)
+        XCTAssertEqual(decoded.dockIconStyle, .retroTerminal)
+
+        // Unknown raw value gracefully falls back to .classic
+        let unknownJSON = Data(#"{"dockIconStyle":"nonexistent_future_icon"}"#.utf8)
+        let decodedUnknown = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: unknownJSON)
+        XCTAssertEqual(decodedUnknown.dockIconStyle, .classic)
+
+        // Legacy JSON missing dockIconStyle defaults to .classic
+        let legacyJSON = Data(#"{"showInDock":true}"#.utf8)
+        let decodedLegacy = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.dockIconStyle, .classic)
+
+        // All 7 icons have localized labels across en / zh-Hant / zh-Hans
+        for language in AppLanguage.allCases {
+            for style in DockIconStyle.allCases {
+                let label = style.label(for: language)
+                XCTAssertFalse(label.isEmpty)
+                XCTAssertFalse(label.hasPrefix("dock_icon."), "Missing localization for \(style.rawValue) in \(language.rawValue)")
+            }
+        }
+        XCTAssertEqual(DockIconStyle.classic.label(for: .zhHant), "經典藍紫")
+        XCTAssertEqual(DockIconStyle.classic.label(for: .en), "Classic")
+        XCTAssertEqual(DockIconStyle.retroTerminal.label(for: .zhHant), "復古終端")
+        XCTAssertEqual(DockIconStyle.retroTerminal.label(for: .en), "Retro Terminal")
     }
 }

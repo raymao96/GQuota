@@ -1,3 +1,4 @@
 /* 繁體中文 (zh-Hant) - GQuotaMac */
 "settings.window_title" = "GQuota 設定";
 "signin.window_title" = "登入 Google 帳號";
+"dashboard.window_title" = "GQuota 詳細統計";

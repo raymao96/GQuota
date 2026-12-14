@@ -1,8 +1,28 @@
 import SwiftUI
 import GQuotaCore
 
-/// Menu Bar Popover content (read-only quota viewer with header refresh & settings gear):
-/// - Top header with login state, manual refresh cooldown, and Settings gear button (`⌘,`)
+/// Compact local-usage metrics rendered in the Menu Bar popover when the user is in Local-Only mode.
+public struct LocalUsagePopoverSummary: Equatable, Sendable {
+    public let todayTokens: Int
+    public let weekTokens: Int
+    public let thirtyDayCostUSD: Double
+    public let cacheHitRate: Double
+
+    public init(
+        todayTokens: Int = 0,
+        weekTokens: Int = 0,
+        thirtyDayCostUSD: Double = 0,
+        cacheHitRate: Double = 0
+    ) {
+        self.todayTokens = max(0, todayTokens)
+        self.weekTokens = max(0, weekTokens)
+        self.thirtyDayCostUSD = max(0, thirtyDayCostUSD)
+        self.cacheHitRate = QuotaWindow.clamp(cacheHitRate)
+    }
+}
+
+/// Menu Bar Popover content (read-only quota viewer with header Dashboard, refresh, & settings actions):
+/// - Top header with login state, Dashboard launcher (`⌘D`), manual refresh cooldown, and Settings gear button (`⌘,`)
 /// - Style B uses embedded Antigravity Local Tokens on its card; Style A uses aligned concentric dual rings
 public struct MenuBarPopoverContentView: View {
     public let bundle: QuotaSnapshotBundle
@@ -14,12 +34,16 @@ public struct MenuBarPopoverContentView: View {
     public let needsDirectoryAuth: Bool
     public let referenceDate: Date
     public let useLiveRelativeText: Bool
+    public let isLocalOnlyMode: Bool
+    public let localSummary: LocalUsagePopoverSummary?
 
     public var onRefresh: () -> Void
     public var onSignIn: () -> Void
     public var onSignOut: () -> Void
     public var onAuthorizeDirectory: (() -> Void)?
     public var onOpenSettings: () -> Void
+    public var onOpenDashboard: (() -> Void)?
+    public var onEnterLocalOnlyMode: (() -> Void)?
 
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.gquotaLanguage) private var explicitLanguage
@@ -39,11 +63,15 @@ public struct MenuBarPopoverContentView: View {
         needsDirectoryAuth: Bool = false,
         referenceDate: Date = Date(),
         useLiveRelativeText: Bool = false,
+        isLocalOnlyMode: Bool = false,
+        localSummary: LocalUsagePopoverSummary? = nil,
         onRefresh: @escaping () -> Void = {},
         onSignIn: @escaping () -> Void = {},
         onSignOut: @escaping () -> Void = {},
         onAuthorizeDirectory: (() -> Void)? = nil,
-        onOpenSettings: @escaping () -> Void = {}
+        onOpenSettings: @escaping () -> Void = {},
+        onOpenDashboard: (() -> Void)? = nil,
+        onEnterLocalOnlyMode: (() -> Void)? = nil
     ) {
         self.bundle = bundle
         self.isRefreshing = isRefreshing
@@ -54,15 +82,25 @@ public struct MenuBarPopoverContentView: View {
         self.needsDirectoryAuth = needsDirectoryAuth
         self.referenceDate = referenceDate
         self.useLiveRelativeText = useLiveRelativeText
+        self.isLocalOnlyMode = isLocalOnlyMode
+        self.localSummary = localSummary
         self.onRefresh = onRefresh
         self.onSignIn = onSignIn
         self.onSignOut = onSignOut
         self.onAuthorizeDirectory = onAuthorizeDirectory
         self.onOpenSettings = onOpenSettings
+        self.onOpenDashboard = onOpenDashboard
+        self.onEnterLocalOnlyMode = onEnterLocalOnlyMode
     }
 
     public var body: some View {
         let scheme = AuroraPalette.resolvedScheme(preference: bundle.preferences.theme, system: systemScheme)
+        let isFullyUnauthenticated = !bundle.isSignedIn
+            && !bundle.isGeminiSignedIn
+            && !bundle.isAntigravitySignedIn
+            && bundle.gemini.dataSource == .authRequired
+            && bundle.antigravity.dataSource == .authRequired
+        let isEffectiveLocalMode = isFullyUnauthenticated && isLocalOnlyMode
         let ringRatio = PaceCalculator.sparkRingRatio(
             snapshots: bundle.allSnapshots,
             focus: bundle.preferences.menuBarFocus,
@@ -72,12 +110,18 @@ public struct MenuBarPopoverContentView: View {
         VStack(spacing: 10) {
             // Top Header
             HStack(spacing: 8) {
-                SparkRingView(
-                    ratio: ringRatio,
-                    size: 18,
-                    foregroundColor: AuroraPalette.primaryText(for: scheme),
-                    showTrack: true
-                )
+                if isEffectiveLocalMode {
+                    FourPointSparkleShape()
+                        .fill(AuroraPalette.primaryGradient(for: .gemini, scheme: scheme))
+                        .frame(width: 17, height: 17)
+                } else {
+                    SparkRingView(
+                        ratio: ringRatio,
+                        size: 18,
+                        foregroundColor: AuroraPalette.primaryText(for: scheme),
+                        showTrack: true
+                    )
+                }
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
@@ -96,6 +140,22 @@ public struct MenuBarPopoverContentView: View {
                 Spacer()
 
                 HStack(spacing: 6) {
+                    if let onOpenDashboard {
+                        Button(action: onOpenDashboard) {
+                            Image(systemName: "macwindow")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(AuroraPalette.primaryText(for: scheme))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .frame(minHeight: 24)
+                                .background(headerIconButtonBackground(scheme: scheme))
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(GQuotaL10n.string(.popoverOpenDashboard, language: lang)) (⌘D)")
+                        .accessibilityLabel(GQuotaL10n.string(.popoverOpenDashboard, language: lang))
+                    }
+
+                    let effectiveCooldown: TimeInterval = isEffectiveLocalMode ? 0 : cooldownRemaining
                     Button(action: onRefresh) {
                         HStack(spacing: 4) {
                             if isRefreshing {
@@ -104,15 +164,15 @@ public struct MenuBarPopoverContentView: View {
                             } else {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                if cooldownRemaining > 0 {
-                                    Text(GQuotaL10n.format(.timeSecondsShortFormat, language: lang, Int(ceil(cooldownRemaining))))
+                                if effectiveCooldown > 0 {
+                                    Text(GQuotaL10n.format(.timeSecondsShortFormat, language: lang, Int(ceil(effectiveCooldown))))
                                         .font(.system(size: 10.5, weight: .medium, design: .rounded))
                                         .monospacedDigit()
                                 }
                             }
                         }
                         .foregroundStyle(
-                            (!isRefreshing && cooldownRemaining > 0)
+                            (!isRefreshing && effectiveCooldown > 0)
                                 ? AuroraPalette.secondaryText(for: scheme)
                                 : AuroraPalette.primaryText(for: scheme)
                         )
@@ -122,8 +182,11 @@ public struct MenuBarPopoverContentView: View {
                         .background(headerIconButtonBackground(scheme: scheme))
                     }
                     .buttonStyle(.plain)
-                    .disabled(isRefreshing || cooldownRemaining > 0)
-                    .help(GQuotaL10n.string(.popoverManualRefreshHelp, language: lang))
+                    .disabled(isRefreshing || effectiveCooldown > 0)
+                    .help(GQuotaL10n.string(
+                        isEffectiveLocalMode ? .popoverLocalRescanHelp : .popoverManualRefreshHelp,
+                        language: lang
+                    ))
 
                     Button(action: onOpenSettings) {
                         Image(systemName: "gearshape")
@@ -139,12 +202,6 @@ public struct MenuBarPopoverContentView: View {
                     .accessibilityLabel(GQuotaL10n.string(.popoverSettings, language: lang))
                 }
             }
-
-            let isFullyUnauthenticated = !bundle.isSignedIn
-                && !bundle.isGeminiSignedIn
-                && !bundle.isAntigravitySignedIn
-                && bundle.gemini.dataSource == .authRequired
-                && bundle.antigravity.dataSource == .authRequired
 
             // Unified Local Google Web Session Strip (hidden when unauthenticatedCard already shows primary CTA)
             if !isFullyUnauthenticated {
@@ -190,7 +247,9 @@ public struct MenuBarPopoverContentView: View {
             }
 
             // Main Content Area
-            if isFullyUnauthenticated {
+            if isFullyUnauthenticated && isLocalOnlyMode {
+                localOnlySummaryCard(scheme: scheme)
+            } else if isFullyUnauthenticated {
                 unauthenticatedCard(scheme: scheme)
             } else {
                 switch bundle.preferences.style {
@@ -257,6 +316,11 @@ public struct MenuBarPopoverContentView: View {
         let isInitialUpdating = bundle.isSignedIn
             && ((isRefreshingGemini && bundle.gemini.dataSource == .authRequired)
                 || (isRefreshingAntigravity && bundle.antigravity.dataSource == .authRequired))
+        let isFullyUnauthenticated = !bundle.isSignedIn
+            && !bundle.isGeminiSignedIn
+            && !bundle.isAntigravitySignedIn
+            && bundle.gemini.dataSource == .authRequired
+            && bundle.antigravity.dataSource == .authRequired
         let hasExpired = bundle.allSnapshots.contains { $0.dataSource == .authRequired }
         let hasStale = bundle.allSnapshots.contains { $0.dataSource == .stale }
         let hasParseErr = bundle.allSnapshots.contains { $0.dataSource == .parseError }
@@ -264,6 +328,9 @@ public struct MenuBarPopoverContentView: View {
         let (text, tint): (String, Color) = {
             if isInitialUpdating {
                 return (GQuotaL10n.string(.popoverStatusUpdating, language: lang), AuroraPalette.accentColor(for: .gemini))
+            }
+            if isFullyUnauthenticated && isLocalOnlyMode {
+                return (GQuotaL10n.string(.popoverStatusLocalOnly, language: lang), DashboardPalette.antigravityTeal)
             }
             if !bundle.isSignedIn && hasExpired {
                 return (GQuotaL10n.string(.popoverStatusSignInNeeded, language: lang), AuroraPalette.statusTint(for: .authRequired))
@@ -363,6 +430,29 @@ public struct MenuBarPopoverContentView: View {
                     )
             }
             .buttonStyle(.plain)
+
+            if let onEnterLocalOnlyMode {
+                Button(action: onEnterLocalOnlyMode) {
+                    Text(GQuotaL10n.string(.dashboardSignInGateSkip, language: lang))
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(AuroraPalette.primaryText(for: scheme).opacity(0.76))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(AuroraPalette.cardFill(for: scheme).opacity(scheme == .dark ? 0.45 : 0.72))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    scheme == .dark ? Color.white.opacity(0.15) : Color.black.opacity(0.12),
+                                    lineWidth: 1
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity)
@@ -373,6 +463,124 @@ public struct MenuBarPopoverContentView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(AuroraPalette.cardBorder(for: scheme), lineWidth: 1)
                 )
+        )
+    }
+
+    private func localOnlySummaryCard(scheme: ColorScheme) -> some View {
+        let summary = localSummary ?? LocalUsagePopoverSummary(
+            todayTokens: bundle.antigravity.localTokens.todayTokens,
+            weekTokens: bundle.antigravity.localTokens.weekTokens,
+            thirtyDayCostUSD: 0,
+            cacheHitRate: 0
+        )
+
+        return VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DashboardPalette.antigravityTeal)
+                Text(GQuotaL10n.string(.popoverLocalSummaryTitle, language: lang))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AuroraPalette.primaryText(for: scheme))
+                Spacer()
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                spacing: 8
+            ) {
+                localMetricTile(
+                    label: GQuotaL10n.string(.popoverLocalToday, language: lang),
+                    value: TokenFormatter.formatCompactCount(summary.todayTokens),
+                    scheme: scheme
+                )
+                localMetricTile(
+                    label: GQuotaL10n.string(.popoverLocalWeek, language: lang),
+                    value: TokenFormatter.formatCompactCount(summary.weekTokens),
+                    scheme: scheme
+                )
+                localMetricTile(
+                    label: GQuotaL10n.string(.popoverLocal30DCost, language: lang),
+                    value: TokenCostEstimator.formatUSD(summary.thirtyDayCostUSD),
+                    scheme: scheme
+                )
+                localMetricTile(
+                    label: GQuotaL10n.string(.popoverLocalCacheHit, language: lang),
+                    value: TokenFormatter.formatPercent(summary.cacheHitRate),
+                    scheme: scheme
+                )
+            }
+
+            if let onOpenDashboard {
+                Button(action: onOpenDashboard) {
+                    Text(GQuotaL10n.string(.popoverOpenFullDashboard, language: lang))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(DashboardPalette.antigravityTeal)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button(action: onSignIn) {
+                Text(GQuotaL10n.string(.popoverSignInForCloud, language: lang))
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(AuroraPalette.primaryText(for: scheme).opacity(0.76))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(AuroraPalette.cardFill(for: scheme).opacity(scheme == .dark ? 0.45 : 0.72))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                scheme == .dark ? Color.white.opacity(0.15) : Color.black.opacity(0.12),
+                                lineWidth: 1
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AuroraPalette.cardFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(AuroraPalette.cardBorder(for: scheme), lineWidth: 1)
+                )
+        )
+    }
+
+    private func localMetricTile(label: String, value: String, scheme: ColorScheme) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(AuroraPalette.primaryText(for: scheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(AuroraPalette.trackFill(for: scheme).opacity(scheme == .dark ? 0.55 : 0.45))
         )
     }
 
@@ -468,7 +676,8 @@ public struct MenuBarPopoverContentView: View {
                     includesHeader: true,
                     headerFontSize: 12,
                     logoSize: 13,
-                    verticalSpacing: 10
+                    verticalSpacing: 10,
+                    isLoading: isLoading
                 )
                 Spacer(minLength: 0)
             }

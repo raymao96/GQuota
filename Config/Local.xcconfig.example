@@ -2,4 +2,3 @@
 // DEVELOPMENT_TEAM = YOUR_TEAM_ID
 // CODE_SIGN_IDENTITY = Apple Development
 // PRODUCT_BUNDLE_IDENTIFIER_PREFIX = com.yourname.gquota
-// APP_GROUP_ID = group.com.yourname.gquota.shared

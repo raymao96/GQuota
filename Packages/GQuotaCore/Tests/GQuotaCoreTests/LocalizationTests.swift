@@ -100,8 +100,8 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(TokenFormatter.formatCountdown(remainingSeconds: 0, language: .zhHant), "重置中")
 
         XCTAssertEqual(GQuotaL10n.string(.uiQuotaUnavailableShort, language: .en), "5H/Week unavailable")
-        XCTAssertEqual(GQuotaL10n.string(.uiQuotaUnavailableShort, language: .zhHant), "尚未取得 5 小時／每週配額")
-        XCTAssertEqual(GQuotaL10n.string(.uiQuotaUnavailableShort, language: .zhHans), "尚未获取 5 小时／每周配额")
+        XCTAssertEqual(GQuotaL10n.string(.uiQuotaUnavailableShort, language: .zhHant), "尚未取得 5 小時／每週額度")
+        XCTAssertEqual(GQuotaL10n.string(.uiQuotaUnavailableShort, language: .zhHans), "暂未获取 5 小时／每周配额")
         XCTAssertEqual(GQuotaL10n.string(.uiSignInGeminiRequired, language: .zhHant), "請先登入 Gemini")
         XCTAssertEqual(GQuotaL10n.string(.uiSignInAntigravityRequired, language: .zhHant), "請先登入 Antigravity")
 
@@ -122,7 +122,7 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(GQuotaL10n.string(.settingsSignedInTitle, language: .zhHans), "已登录")
         XCTAssertEqual(GQuotaL10n.string(.settingsSignedInTitle, language: .en), "Signed In")
         XCTAssertEqual(GQuotaL10n.string(.settingsNotSignedInTitle, language: .zhHant), "尚未登入")
-        XCTAssertEqual(GQuotaL10n.string(.settingsNotSignedInTitle, language: .zhHans), "尚未登录")
+        XCTAssertEqual(GQuotaL10n.string(.settingsNotSignedInTitle, language: .zhHans), "未登录")
         XCTAssertEqual(GQuotaL10n.string(.settingsNotSignedInTitle, language: .en), "Not Signed In")
         XCTAssertEqual(
             GQuotaL10n.string(.settingsCookiesLocalOnly, language: .zhHant),
@@ -138,7 +138,7 @@ final class LocalizationTests: XCTestCase {
         )
         XCTAssertEqual(
             GQuotaL10n.string(.popoverUnauthBody, language: .zhHant),
-            "登入一次 Google 帳號，即可同時查看 Gemini 與 Antigravity 配額。"
+            "登入一次 Google 帳號，即可同時查看 Gemini 與 Antigravity 額度。"
         )
         XCTAssertEqual(
             GQuotaL10n.string(.popoverUnauthBody, language: .zhHans),
@@ -167,5 +167,142 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(GQuotaL10n.string(.settingsCheckForUpdates, language: .en), "Check for Updates")
         XCTAssertEqual(GQuotaL10n.string(.settingsCheckForUpdates, language: .zhHant), "立即檢查更新")
         XCTAssertEqual(GQuotaL10n.string(.settingsCheckForUpdates, language: .zhHans), "立即检查更新")
+        XCTAssertEqual(GQuotaL10n.string(.settingsKeepInDock, language: .en), "Keep in Dock")
+        XCTAssertEqual(GQuotaL10n.string(.settingsKeepInDock, language: .zhHant), "保留在 Dock 上")
+        XCTAssertEqual(GQuotaL10n.string(.settingsKeepInDock, language: .zhHans), "保留在程序坞中")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardResetInferred, language: .en), "Inferred")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardResetInferred, language: .zhHant), "週期推算")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardResetInferred, language: .zhHans), "周期推算")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardResetEstimatedCycleStart, language: .en), "Estimated cycle start")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardResetEstimatedCycleStart, language: .zhHant), "推算週期起點")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardResetEstimatedCycleStart, language: .zhHans), "推算周期起点")
+
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavOverview, language: .zhHant), "即時概況")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavOverview, language: .zhHans), "实时概况")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavOverview, language: .en), "Live Overview")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavSessions, language: .zhHant), "依工作階段")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavSessions, language: .zhHans), "按会话")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavSessions, language: .en), "By Session")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavModels, language: .zhHant), "依模型")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavModels, language: .zhHans), "按模型")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavModels, language: .en), "By Model")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavProjects, language: .zhHant), "依專案")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavProjects, language: .zhHans), "按项目")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavProjects, language: .en), "By Project")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavDaily, language: .zhHant), "依日期")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavDaily, language: .zhHans), "按日期")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavDaily, language: .en), "By Day")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavMonthly, language: .zhHant), "依月份")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavMonthly, language: .zhHans), "按月份")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardNavMonthly, language: .en), "By Month")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionCallTimelineTitle, language: .zhHant), "呼叫明細")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionCallTimelineTitle, language: .zhHans), "调用明细")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionCallTimelineTitle, language: .en), "Call Timeline")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionSummaryTitle, language: .zhHant), "工作內容摘要")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionSummaryTitle, language: .zhHans), "工作内容摘要")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionSummaryTitle, language: .en), "Work Summary")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionHighlightsTitle, language: .zhHant), "任務重點")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionHighlightsTitle, language: .zhHans), "任务重点")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionHighlightsTitle, language: .en), "Key Highlights")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionNoSummary, language: .zhHant), "此工作階段在本機尚無可讀取的標題與摘要。")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionNoSummary, language: .zhHans), "此会话在本地暂无可读的标题与摘要。")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSessionNoSummary, language: .en), "No local title or work summary is available for this session.")
+
+        // R12 Overview API Equivalent & Launch at Login localization
+        XCTAssertEqual(GQuotaL10n.format(.dashboardEstCostTitleFormat, language: .zhHant, "30 天"), "30 天 API 換算金額")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardEstCostTitleFormat, language: .zhHans, "30 天"), "30 天 API 折算金额")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardEstCostTitleFormat, language: .en, "30D"), "30D API Equivalent")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardOverviewTokensCacheTitle, language: .zhHant), "Token 與快取效率")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardOverviewQuotaGlanceTitle, language: .zhHant), "額度狀態")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendTitle, language: .zhHant), "每日用量統計")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSeriesCost, language: .zhHant), "API 金額")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardRankingTitle, language: .zhHant), "API 用量金額排名")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenRoiFormat, language: .zhHant, "5.4"), "已回本 5.4 倍")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenProgressFormat, language: .zhHant, 42), "回本進度 42%")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenRoiFormat, language: .en, "5.4"), "5.4x Covered")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenProgressFormat, language: .en, 42), "42% to Break-Even")
+        XCTAssertEqual(GQuotaL10n.string(.settingsLaunchAtLogin, language: .zhHant), "登入時啟動")
+        XCTAssertEqual(GQuotaL10n.string(.settingsLaunchAtLogin, language: .zhHans), "开机启动")
+        XCTAssertEqual(GQuotaL10n.string(.settingsLaunchAtLogin, language: .en), "Launch at Login")
+
+        // R13 Popover Style, Subscription Plan & Cost, Break-Even Capsule, Auto-Detect
+        XCTAssertEqual(GQuotaL10n.string(.settingsWidgetStyle, language: .zhHant), "彈窗樣式")
+        XCTAssertEqual(GQuotaL10n.string(.settingsWidgetStyle, language: .zhHans), "弹窗样式")
+        XCTAssertEqual(GQuotaL10n.string(.settingsWidgetStyle, language: .en), "Popover Style")
+        XCTAssertEqual(GQuotaL10n.string(.settingsSectionSubscription, language: .zhHant), "訂閱方案與成本")
+        XCTAssertEqual(GQuotaL10n.string(.settingsSectionSubscription, language: .zhHans), "订阅套餐与费用")
+        XCTAssertEqual(GQuotaL10n.string(.settingsSectionSubscription, language: .en), "Subscription Plan & Cost")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanCustom, language: .zhHant), "自訂每月成本")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanCustom, language: .zhHans), "自定义每月费用")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanCustom, language: .en), "Custom Monthly Cost")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCustomMonthlyFee, language: .zhHant), "自訂每月成本")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCustomMonthlyFee, language: .zhHans), "自定义每月费用")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCustomMonthlyFee, language: .en), "Custom Monthly Cost")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenReachedFormat, language: .zhHant, 5), "第 5 天回本")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenReachedFormat, language: .zhHans, 5), "第 5 天回本")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardBreakEvenReachedFormat, language: .en, 5), "Break-even Day 5")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardOverviewPlanCostFormat, language: .zhHant, "$19.99"), "訂閱成本 $19.99/月")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardOverviewSavedFormat, language: .zhHant, "$147.81"), "已省下 $147.81")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardOverviewRemainingFormat, language: .zhHant, "$5.00"), "距回本差 $5.00")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanAutoDetectedBadge, language: .zhHant), "自動偵測")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanAutoDetectedBadge, language: .zhHans), "自动识别")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanAutoDetectedBadge, language: .en), "Auto-Detected")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanUseAutoDetect, language: .zhHant), "使用自動偵測")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanUseAutoDetect, language: .zhHans), "使用自动识别")
+        XCTAssertEqual(GQuotaL10n.string(.settingsPlanUseAutoDetect, language: .en), "Use Auto-Detect")
+
+        // R14+ Unified Rolling-Window Chart Terminology & USD Disclosure
+        XCTAssertEqual(GQuotaL10n.string(.dashboardKpiMonthCumulative, language: .zhHant), "區間訂閱成本")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardKpiMonthCumulative, language: .zhHans), "周期订阅成本")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardKpiMonthCumulative, language: .en), "Period Plan Cost")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardOverviewQuotaGlanceTitle, language: .zhHans), "实时配额")
+        XCTAssertEqual(GQuotaL10n.format(.dashboardOverviewSavedFormat, language: .zhHans, "$147.81"), "已节约 $147.81")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenTitle, language: .zhHant), "訂閱成本效益")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenTitle, language: .zhHans), "订阅回本分析")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenTitle, language: .en), "Subscription Efficiency")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenCumulativeLabel, language: .zhHant), "API 換算金額")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenCumulativeLabel, language: .zhHans), "API 折算金额")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenCumulativeLabel, language: .en), "API Equivalent")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenLineLabel, language: .zhHant), "訂閱成本線")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenLineLabel, language: .zhHans), "订阅成本线")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardBreakEvenLineLabel, language: .en), "Subscription Cost")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendModeBreakEven, language: .zhHant), "成本效益")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendModeBreakEven, language: .zhHans), "回本分析")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendModeBreakEven, language: .en), "Cost ROI")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendModeCost, language: .zhHant), "每日用量")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendModeCost, language: .zhHans), "每日用量")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendModeCost, language: .en), "Daily Usage")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendTitle, language: .zhHans), "每日用量趋势")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardSeriesCost, language: .zhHans), "API 折算金额")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardRankingTitle, language: .zhHans), "API 折算金额排行")
+        XCTAssertEqual(GQuotaL10n.string(.dashboardTrendTitle, language: .en), "Daily Usage Summary")
+        XCTAssertTrue(GQuotaL10n.string(.dashboardCostDisclaimer, language: .zhHant).contains("USD"))
+        XCTAssertTrue(GQuotaL10n.string(.dashboardCostDisclaimer, language: .zhHans).contains("USD"))
+        XCTAssertTrue(GQuotaL10n.string(.dashboardCostDisclaimer, language: .en).contains("USD"))
+        XCTAssertTrue(GQuotaL10n.format(.settingsPricingVersionFormat, language: .zhHant, "2026-12-13").contains("USD"))
+        XCTAssertTrue(GQuotaL10n.format(.settingsPricingVersionFormat, language: .zhHans, "2026-12-13").contains("USD"))
+        XCTAssertTrue(GQuotaL10n.format(.settingsPricingVersionFormat, language: .en, "2026-12-13").contains("USD"))
+    }
+
+    func testChineseUICopyComplianceRules() {
+        let navKeys: [GQuotaLocalizationKey] = [
+            .dashboardNavOverview, .dashboardNavQuotasResets,
+            .dashboardNavSessions, .dashboardNavModels, .dashboardNavProjects,
+            .dashboardNavDaily, .dashboardNavMonthly
+        ]
+        for lang in [AppLanguage.zhHant, AppLanguage.zhHans] {
+            for key in GQuotaLocalizationKey.allCases {
+                let text = GQuotaL10n.string(key, language: lang)
+                XCTAssertFalse(text.contains("池"), "Forbidden term '池' in \(key.rawValue) (\(lang.rawValue)): \(text)")
+                XCTAssertFalse(text.contains("雙池"), "Forbidden term '雙池' in \(key.rawValue) (\(lang.rawValue)): \(text)")
+                XCTAssertFalse(text.contains("歷史"), "Forbidden term '歷史' in \(key.rawValue) (\(lang.rawValue)): \(text)")
+                XCTAssertFalse(text.contains("历史"), "Forbidden term '历史' in \(key.rawValue) (\(lang.rawValue)): \(text)")
+            }
+            for navKey in navKeys {
+                let title = GQuotaL10n.string(navKey, language: lang)
+                XCTAssertFalse(title.contains(" / "), "Sidebar nav item must not contain ' / ': \(title)")
+                XCTAssertFalse(title.contains("—"), "Title must not contain '—': \(title)")
+            }
+        }
     }
 }

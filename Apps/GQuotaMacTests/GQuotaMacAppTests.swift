@@ -4,6 +4,7 @@ import AppKit
 import WebKit
 import Network
 import GQuotaCore
+import GQuotaUI
 #if ENABLE_SPARKLE
 import Sparkle
 #endif
@@ -390,7 +391,7 @@ final class GQuotaMacAppTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(detectedCount, 0, "Intermediate accounts.youtube.com must never complete sign-in")
 
-        // Step B: Land on gemini.google.com/usage -> didStart/redirect/didCommit must NOT complete early; only didFinish does
+        // Step B: Land on gemini.google.com/usage -> didStart/redirect must NOT complete early; didCommit with active cookies completes promptly
         let geminiLoaded = XCTestExpectation(description: "Loaded gemini.google.com/usage")
         waiter.onFinish = { geminiLoaded.fulfill() }
         webView.loadHTMLString("<html><body>Gemini Usage</body></html>", baseURL: URL(string: "https://gemini.google.com/usage"))
@@ -398,11 +399,10 @@ final class GQuotaMacAppTests: XCTestCase {
 
         coordinator.webView(webView, didStartProvisionalNavigation: nil)
         coordinator.webView(webView, didReceiveServerRedirectForProvisionalNavigation: nil)
-        coordinator.webView(webView, didCommit: nil)
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(detectedCount, 0, "didStart/redirect/didCommit must not prematurely trigger sign-in completion")
+        XCTAssertEqual(detectedCount, 0, "didStart/redirect must not prematurely trigger sign-in completion")
 
-        coordinator.webView(webView, didFinish: nil)
+        coordinator.webView(webView, didCommit: nil)
         await fulfillment(of: [signedInExpectation], timeout: 3.0)
         XCTAssertEqual(detectedCount, 1)
     }
@@ -625,7 +625,8 @@ final class GQuotaMacAppTests: XCTestCase {
             redactedDiagnostic: #"{"quota":"<string>"}"#,
             errorDetail: "No Antigravity quota response intercepted",
             hitRateLimit: false,
-            requiresAuth: false
+            requiresAuth: false,
+            redactedPlanDiagnostic: #"{"userTier":{"id":"<string>"}}"#
         )
         agyStub.lastInterceptSummary = "no_quota_intercepted endpoints=[https://antigravity.google.com/api [200]]"
         agyStub.lastRedactedStructure = #"{"quota":"<string>"}"#
@@ -643,15 +644,18 @@ final class GQuotaMacAppTests: XCTestCase {
         XCTAssertTrue(report.contains("Google Web Session SignedIn: true"))
         XCTAssertTrue(report.contains("Gemini GraphQL Intercept"))
         XCTAssertTrue(report.contains("Antigravity Web Intercept: no_quota_intercepted"))
+        XCTAssertTrue(report.contains(#"{"userTier":{"id":"<string>"}}"#))
         XCTAssertFalse(report.contains("OAuth Client"))
 
-        // 3. Unified sign-out clears cookies and resets both pools to .authRequired
+        // 3. Unified sign-out clears cookies, tier diagnostic cache, and resets both pools to .authRequired
         await vm.performSignOutGoogle()
         XCTAssertFalse(vm.bundle.isSignedIn)
         XCTAssertFalse(vm.bundle.isGeminiSignedIn)
         XCTAssertFalse(vm.bundle.isAntigravitySignedIn)
         XCTAssertEqual(vm.bundle.gemini.dataSource, .authRequired)
         XCTAssertEqual(vm.bundle.antigravity.dataSource, .authRequired)
+        let postSignOutReport = vm.buildRedactedDiagnosticReport()
+        XCTAssertFalse(postSignOutReport.contains(#"{"userTier":{"id":"<string>"}}"#))
     }
 
     func testAntigravityWebAdapterIgnoresSystemEndpoint429And401AndRecordsLandingURL() async throws {
@@ -1983,15 +1987,15 @@ final class GQuotaMacAppTests: XCTestCase {
         }
 
         let updater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
-        let generalHeightRange: ClosedRange<CGFloat> = updater.isSupported ? 420...590 : 320...465
+        let generalHeightRange: ClosedRange<CGFloat> = updater.isSupported ? 440...790 : 340...660
 
         let cases: [(SettingsTab, NSAppearance.Name, ClosedRange<CGFloat>, String)] = [
             (.general, .aqua, generalHeightRange, "settings_tab_general_light.png"),
             (.general, .darkAqua, generalHeightRange, "settings_tab_general_dark.png"),
-            (.account, .aqua, 200...350, "settings_tab_account_light.png"),
-            (.account, .darkAqua, 200...350, "settings_tab_account_dark.png"),
-            (.advanced, .aqua, 220...370, "settings_tab_advanced_light.png"),
-            (.advanced, .darkAqua, 220...370, "settings_tab_advanced_dark.png")
+            (.account, .aqua, 260...460, "settings_tab_account_light.png"),
+            (.account, .darkAqua, 260...460, "settings_tab_account_dark.png"),
+            (.advanced, .aqua, 230...430, "settings_tab_advanced_light.png"),
+            (.advanced, .darkAqua, 230...430, "settings_tab_advanced_dark.png")
         ]
 
         for (tab, appearanceName, expectedHeightRange, filename) in cases {
@@ -2100,7 +2104,7 @@ final class GQuotaMacAppTests: XCTestCase {
         }
 
         let hiddenHeight = measureGeneralHeight(updater: appStoreUpdater)
-        XCTAssertTrue((320...465).contains(hiddenHeight), "General tab without Software Update card should stay compact (\(hiddenHeight))")
+        XCTAssertTrue((340...660).contains(hiddenHeight), "General tab without Software Update card should stay compact (\(hiddenHeight))")
 
         #if ENABLE_SPARKLE
         let shownHeight = measureGeneralHeight(updater: sideloadUpdater)
@@ -2123,7 +2127,7 @@ final class GQuotaMacAppTests: XCTestCase {
                 hosting.layoutSubtreeIfNeeded()
                 let size = hosting.fittingSize
                 XCTAssertEqual(size.width, 520, accuracy: 2.0, "General tab width mismatch for \(locale.rawValue)")
-                XCTAssertTrue((420...590).contains(size.height), "General tab height \(size.height) out of range for \(locale.rawValue)")
+                XCTAssertTrue((440...790).contains(size.height), "General tab height \(size.height) out of range for \(locale.rawValue)")
             }
         }
         #endif
@@ -2158,6 +2162,617 @@ final class GQuotaMacAppTests: XCTestCase {
         XCTAssertEqual(rightOrigin.y + windowSize.height, leftEdgePopover.maxY)
     }
 
+    func testViewModelDashboardAnalyticsResetDetectionAndClear() async throws {
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let historyStore = UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true))
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+
+        let previousBookmark = UserDefaults.standard.data(forKey: LocalTokenParser.bookmarkDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: LocalTokenParser.bookmarkDefaultsKey)
+        addTeardownBlock {
+            if let previousBookmark {
+                UserDefaults.standard.set(previousBookmark, forKey: LocalTokenParser.bookmarkDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LocalTokenParser.bookmarkDefaultsKey)
+            }
+        }
+
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        let ledgerJSON = """
+        {
+          "version": "1.0.0",
+          "calls": {
+            "dash-1#1": {
+              "cascadeId": "dash-session-1",
+              "source": "desktop",
+              "workspace": "/Users/testuser/Projects/DemoRepo",
+              "model": "gemini-2.5-pro",
+              "inputTokens": 200000,
+              "outputTokens": 20000,
+              "cacheReadTokens": 400000,
+              "cacheTokens": 400000,
+              "totalTokens": 620000,
+              "durationSec": 5.0,
+              "created_at": "\(iso.string(from: now.addingTimeInterval(-120)))"
+            }
+          }
+        }
+        """
+        try ledgerJSON.write(to: tempDir.appendingPathComponent("pricing_ledger_v1.json"), atomically: true, encoding: .utf8)
+
+        let geminiStub = StubGeminiFetcher(outcome: makeHealthyGeminiOutcome(now: now))
+        let agyStub = StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome(now: now))
+        final class EventRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [QuotaResetEvent] = []
+            func append(_ e: QuotaResetEvent) { lock.withLock { items.append(e) } }
+            var events: [QuotaResetEvent] { lock.withLock { items } }
+        }
+        let recorder = EventRecorder()
+
+        let vm = QuotaAppViewModel(
+            sessionStore: sessionStore,
+            snapshotStore: store,
+            historyStore: historyStore,
+            geminiAdapter: geminiStub,
+            antigravityAdapter: agyStub,
+            localTokenParser: LocalTokenParser(),
+            unexpectedResetNotifier: { event in
+                recorder.append(event)
+            },
+            startSideEffects: false
+        )
+
+        vm.applyAuthorizedDirectorySelection(tempDir)
+        await vm.refreshLocalTokensOnly(now: now, forceRescan: true)
+
+        XCTAssertEqual(vm.sessions.count, 1)
+        XCTAssertEqual(vm.sessions.first?.projectName, "DemoRepo")
+        XCTAssertGreaterThan(vm.efficiencyMetrics.totalEstimatedCostUSD, 0)
+        XCTAssertEqual(vm.localSyncStatus.parsedSessionsCount, 1)
+
+        // Simulate low quota then unexpected early refill (+60% jump well before expected reset)
+        geminiStub.outcome = GeminiWebAdapterV1.FetchOutcome(
+            snapshot: QuotaSnapshot(
+                service: .gemini,
+                fiveHour: QuotaWindow(remainingRatio: 0.25, resetAt: now.addingTimeInterval(3 * 3600), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.60, resetAt: now.addingTimeInterval(86_400), windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .accountSession,
+                syncedAt: now,
+                sourceDevice: "TestMac"
+            ),
+            redactedDiagnostic: nil, errorDetail: nil, hitRateLimit: false, requiresAuth: false
+        )
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: now)
+
+        let t2 = now.addingTimeInterval(600)
+        geminiStub.outcome = GeminiWebAdapterV1.FetchOutcome(
+            snapshot: QuotaSnapshot(
+                service: .gemini,
+                fiveHour: QuotaWindow(remainingRatio: 0.95, resetAt: t2.addingTimeInterval(5 * 3600), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.60, resetAt: t2.addingTimeInterval(86_400), windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .accountSession,
+                syncedAt: t2,
+                sourceDevice: "TestMac"
+            ),
+            redactedDiagnostic: nil, errorDetail: nil, hitRateLimit: false, requiresAuth: false
+        )
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: t2)
+
+        XCTAssertEqual(vm.resetEvents.count, 1)
+        XCTAssertEqual(vm.resetEvents.first?.kind, .unexpected)
+        XCTAssertEqual(recorder.events.count, 1)
+
+        // Diagnostics JSON export must be valid and non-empty
+        let diagJSON = try XCTUnwrap(vm.buildRedactedDiagnosticsJSONData())
+        let diagStr = try XCTUnwrap(String(data: diagJSON, encoding: .utf8))
+        XCTAssertTrue(diagStr.contains("pricingTableVersion"))
+
+        // Clear local usage history removes all persisted samples & sessions
+        vm.clearLocalUsageHistory()
+        XCTAssertTrue(vm.sessions.isEmpty)
+        XCTAssertTrue(vm.resetEvents.isEmpty)
+        XCTAssertEqual(vm.localSyncStatus, .empty)
+    }
+
+    func testDashboardWindowControllerMinSizeAndHideOnClose() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GQuotaDashWin-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let vm = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: AppGroupSnapshotStore(overrideDirectoryURL: tempDir),
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+        let controller = DashboardWindowController(viewModel: vm, onOpenSettings: {}, onOpenSignIn: {})
+        controller.showAndActivate()
+
+        let win = controller.window
+        XCTAssertNotNil(win)
+        XCTAssertEqual(win?.minSize, NSSize(width: 1020, height: 680))
+        XCTAssertEqual(DashboardWindowController.defaultSize.height, 790)
+        XCTAssertEqual(win?.isReleasedWhenClosed, false)
+        if let win {
+            XCTAssertFalse(controller.windowShouldClose(win), "Closing Dashboard window must hide rather than quit app")
+            win.orderOut(nil)
+        }
+
+        // Verify source filter and subscription plan persistence on ViewModel
+        vm.setSourceFilter(.cli)
+        XCTAssertEqual(vm.selectedSourceFilter, .cli)
+        XCTAssertEqual(vm.dashboardPresentationData().selectedSource, .cli)
+
+        vm.setSubscriptionPlan(.googleAIUltra)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .googleAIUltra)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 249.99, accuracy: 1e-6)
+
+        vm.setSubscriptionMonthlyFeeUSD(29.50)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .custom)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 29.50, accuracy: 1e-6)
+
+        // Verify DashboardOverviewView fits comfortably within default 790pt window height (excluding ~52pt toolbar)
+        let overviewHosting = NSHostingView(
+            rootView: DashboardOverviewView(data: vm.dashboardPresentationData())
+                .frame(width: 960)
+                .environment(\.dashboardScrollEnabled, false)
+                .environment(\.gquotaLanguage, .zhHant)
+        )
+        overviewHosting.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(
+            overviewHosting.fittingSize.height,
+            738,
+            "DashboardOverviewView (empty state) must fit inside default 1180x790 window without vertical scrollbar"
+        )
+
+        let now = Date()
+        let populatedData = DashboardPresentationData(
+            bundle: QuotaSnapshotBundle(
+                gemini: makeHealthyGeminiOutcome(now: now).snapshot,
+                antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
+                preferences: WidgetPreferences(),
+                isSignedIn: true,
+                updatedAt: now
+            ),
+            hasAuthorizedLocalDirectory: true,
+            dailyBuckets: (0..<14).map { idx in
+                let d = now.addingTimeInterval(Double(-idx) * 86_400)
+                return DailyUsageBucket(
+                    dateKey: String(format: "2026-12-%02d", 14 - idx),
+                    date: d,
+                    inputTokens: 100_000,
+                    outputTokens: 20_000,
+                    cacheReadTokens: 400_000,
+                    totalTokens: 520_000,
+                    estimatedCostUSD: 1.5,
+                    sessionCount: 2,
+                    callCount: 10
+                )
+            },
+            projectSummaries: (0..<5).map { idx in
+                ProjectUsageSummary(
+                    projectName: "Project-\(idx)",
+                    sessionCount: 3,
+                    callCount: 12,
+                    totalTokens: 500_000,
+                    inputTokens: 100_000,
+                    outputTokens: 20_000,
+                    cacheReadTokens: 380_000,
+                    estimatedCostUSD: 2.5,
+                    unpricedTokens: 0,
+                    lastActiveAt: now,
+                    costShareRatio: 0.2
+                )
+            },
+            resetEvents: [
+                QuotaResetEvent(
+                    service: .gemini,
+                    window: .weekly,
+                    detectedAt: now.addingTimeInterval(-3600),
+                    previousRemainingRatio: 0.2,
+                    newRemainingRatio: 1.0,
+                    kind: .scheduled
+                )
+            ],
+            referenceDate: now
+        )
+        let populatedHosting = NSHostingView(
+            rootView: DashboardOverviewView(data: populatedData)
+                .frame(width: 960)
+                .environment(\.dashboardScrollEnabled, false)
+                .environment(\.gquotaLanguage, .zhHant)
+        )
+        populatedHosting.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(
+            populatedHosting.fittingSize.height,
+            738,
+            "DashboardOverviewView (populated state) must fit inside default 1180x790 window without vertical scrollbar"
+        )
+    }
+
+    func testShowInDockPreferencePersistenceAndAppDelegateLifecycle() throws {
+        // 1. Default showInDock is false; toggling persists to AppGroupSnapshotStore
+        let tempDir1 = try makeTempDir()
+        let store1 = AppGroupSnapshotStore(overrideDirectoryURL: tempDir1)
+        let vm1 = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store1,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir1.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+        XCTAssertFalse(vm1.bundle.preferences.showInDock)
+
+        var appliedPolicies1: [NSApplication.ActivationPolicy] = []
+        let delegate1 = GQuotaAppDelegate(
+            viewModel: vm1,
+            updaterController: AppUpdaterController.unsupportedStub(),
+            applyActivationPolicy: { appliedPolicies1.append($0) }
+        )
+        defer { delegate1.tearDownForTesting() }
+
+        delegate1.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        XCTAssertEqual(appliedPolicies1, [.accessory])
+        XCTAssertFalse(delegate1.isDashboardWindowVisible, "Launch with showInDock=false must stay menu-bar-only")
+
+        vm1.setShowInDock(true)
+        XCTAssertTrue(vm1.bundle.preferences.showInDock)
+        XCTAssertEqual(try store1.load()?.preferences.showInDock, true)
+        XCTAssertEqual(appliedPolicies1, [.accessory, .regular], "Toggling showInDock on must immediately switch to .regular")
+
+        vm1.setShowInDock(false)
+        XCTAssertFalse(vm1.bundle.preferences.showInDock)
+        XCTAssertEqual(try store1.load()?.preferences.showInDock, false)
+        XCTAssertEqual(appliedPolicies1, [.accessory, .regular, .accessory], "Toggling showInDock off must immediately switch to .accessory")
+
+        // Deep link: non-matching URLs must be ignored; gquota://dashboard opens & focuses Dashboard
+        XCTAssertFalse(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "https://example.com")!))
+        XCTAssertFalse(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "gquota://settings")!))
+        XCTAssertTrue(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "gquota://dashboard")!))
+
+        delegate1.application(NSApp, open: [URL(string: "https://example.com")!])
+        XCTAssertFalse(delegate1.isDashboardWindowVisible)
+
+        delegate1.application(NSApp, open: [URL(string: "gquota://dashboard")!])
+        XCTAssertTrue(delegate1.isDashboardWindowVisible, "Widget deep link gquota://dashboard must open Dashboard window")
+        delegate1.tearDownForTesting()
+
+        // 2. Launch with showInDock=true opens Dashboard automatically and reopens on Dock click
+        let tempDir2 = try makeTempDir()
+        let store2 = AppGroupSnapshotStore(overrideDirectoryURL: tempDir2)
+        let now = Date()
+        try store2.save(QuotaSnapshotBundle(
+            gemini: makeHealthyGeminiOutcome(now: now).snapshot,
+            antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
+            preferences: WidgetPreferences(showInDock: true),
+            isSignedIn: true,
+            updatedAt: now
+        ))
+
+        let vm2 = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store2,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir2.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+        XCTAssertTrue(vm2.bundle.preferences.showInDock)
+
+        var appliedPolicies2: [NSApplication.ActivationPolicy] = []
+        let delegate2 = GQuotaAppDelegate(
+            viewModel: vm2,
+            updaterController: AppUpdaterController.unsupportedStub(),
+            applyActivationPolicy: { appliedPolicies2.append($0) }
+        )
+        defer { delegate2.tearDownForTesting() }
+
+        delegate2.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        XCTAssertEqual(appliedPolicies2, [.regular])
+        XCTAssertTrue(delegate2.isDashboardWindowVisible, "Launch with showInDock=true must open Dashboard window")
+
+        // Hide Dashboard window (simulating user closing window without quitting), then click Dock icon
+        let dashboardWindow = try XCTUnwrap(delegate2.dashboardWindow)
+        XCTAssertTrue(dashboardWindow.isVisible)
+        XCTAssertFalse(dashboardWindow.delegate?.windowShouldClose?(dashboardWindow) ?? true)
+        XCTAssertFalse(delegate2.isDashboardWindowVisible)
+
+        XCTAssertTrue(delegate2.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        XCTAssertTrue(delegate2.isDashboardWindowVisible, "Dock icon reopen must reveal Dashboard window when hidden")
+    }
+
+    func testDockIconStyleSelectionPersistenceAndAppDelegateSync() throws {
+        let suiteName = "GQuotaDockIconTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        // Verify all 7 Dock icon assets exist in the main bundle
+        for style in DockIconStyle.allCases {
+            XCTAssertNotNil(
+                NSImage(named: NSImage.Name(style.assetName)),
+                "Missing Dock icon asset \(style.assetName) in bundle"
+            )
+        }
+
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let vm1 = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            userDefaults: defaults,
+            startSideEffects: false
+        )
+        XCTAssertEqual(vm1.bundle.preferences.dockIconStyle, .classic)
+
+        var appliedIcons: [DockIconStyle] = []
+        let delegate1 = GQuotaAppDelegate(
+            viewModel: vm1,
+            updaterController: AppUpdaterController.unsupportedStub(),
+            applyActivationPolicy: { _ in },
+            applyDockIcon: { appliedIcons.append($0) }
+        )
+        defer { delegate1.tearDownForTesting() }
+
+        delegate1.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        XCTAssertEqual(appliedIcons, [.classic])
+
+        // Switching Dock icon persists to both UserDefaults and AppGroupSnapshotStore and applies immediately
+        vm1.setDockIconStyle(.auroraRing)
+        XCTAssertEqual(vm1.bundle.preferences.dockIconStyle, .auroraRing)
+        XCTAssertEqual(defaults.string(forKey: QuotaAppViewModel.dockIconStyleDefaultsKey), DockIconStyle.auroraRing.rawValue)
+        XCTAssertEqual(try store.load()?.preferences.dockIconStyle, .auroraRing)
+        XCTAssertEqual(appliedIcons, [.classic, .auroraRing])
+
+        // Toggling showInDock on re-applies the active custom Dock icon
+        vm1.setShowInDock(true)
+        XCTAssertEqual(appliedIcons, [.classic, .auroraRing, .auroraRing])
+        delegate1.tearDownForTesting()
+
+        // Relaunch restores persisted custom Dock icon from store/UserDefaults
+        let vm2 = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            userDefaults: defaults,
+            startSideEffects: false
+        )
+        XCTAssertEqual(vm2.bundle.preferences.dockIconStyle, .auroraRing)
+
+        var appliedIcons2: [DockIconStyle] = []
+        let delegate2 = GQuotaAppDelegate(
+            viewModel: vm2,
+            updaterController: AppUpdaterController.unsupportedStub(),
+            applyActivationPolicy: { _ in },
+            applyDockIcon: { appliedIcons2.append($0) }
+        )
+        defer { delegate2.tearDownForTesting() }
+
+        delegate2.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        XCTAssertEqual(appliedIcons2, [.auroraRing])
+    }
+
+    func testOpenSettingsRoutesToDashboardSettingsPane() throws {
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let vm = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+
+        let delegate = GQuotaAppDelegate(
+            viewModel: vm,
+            updaterController: AppUpdaterController.unsupportedStub(),
+            applyActivationPolicy: { _ in }
+        )
+        defer { delegate.tearDownForTesting() }
+
+        delegate.openSettings()
+        XCTAssertTrue(delegate.isDashboardWindowVisible)
+        XCTAssertEqual(delegate.dashboardSelection, .settings)
+
+        // Subsequent openDashboard() without initialTab keeps current window visible
+        delegate.openDashboard()
+        XCTAssertTrue(delegate.isDashboardWindowVisible)
+
+        // DashboardSettingsView renders cleanly in Light & Dark
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            let hosting = NSHostingView(
+                rootView: DashboardSettingsView(
+                    viewModel: vm,
+                    updater: AppUpdaterController.unsupportedStub(),
+                    onOpenSignIn: {},
+                    onSignOut: {}
+                )
+                .frame(width: 900)
+                .environment(\.gquotaLanguage, .zhHant)
+            )
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(hosting.fittingSize.height, 200)
+        }
+    }
+
+    func testLaunchAtLoginControllerSyncsStatusTogglesAndHandlesErrors() throws {
+        let mock = MockLaunchAtLoginManager(initialStatus: .notRegistered)
+        let controller = LaunchAtLoginController(manager: mock, observeAppActivation: false)
+
+        XCTAssertEqual(controller.status, .notRegistered)
+        XCTAssertFalse(controller.isEnabled)
+        XCTAssertNil(controller.errorMessage)
+
+        // 1. Register transitioning to .enabled
+        mock.registerHandler = { mock.status = .enabled }
+        controller.setEnabled(true)
+        XCTAssertEqual(mock.registerCalls, 1)
+        XCTAssertEqual(controller.status, .enabled)
+        XCTAssertTrue(controller.isEnabled)
+        XCTAssertNil(controller.errorMessage)
+
+        // 2. Register transitioning to .requiresApproval + openSystemSettings()
+        mock.status = .notRegistered
+        controller.refreshStatus()
+        XCTAssertEqual(controller.status, .notRegistered)
+
+        mock.registerHandler = { mock.status = .requiresApproval }
+        controller.setEnabled(true)
+        XCTAssertEqual(controller.status, .requiresApproval)
+        XCTAssertTrue(controller.isEnabled)
+
+        controller.openSystemSettings()
+        XCTAssertEqual(mock.openSettingsCalls, 1)
+
+        // Simulate user approving in System Settings and returning to app
+        mock.status = .enabled
+        controller.refreshStatus()
+        XCTAssertEqual(controller.status, .enabled)
+
+        // 3. Unregister transitioning back to .notRegistered
+        mock.unregisterHandler = { mock.status = .notRegistered }
+        controller.setEnabled(false)
+        XCTAssertEqual(mock.unregisterCalls, 1)
+        XCTAssertEqual(controller.status, .notRegistered)
+        XCTAssertFalse(controller.isEnabled)
+
+        // 4. Registration error preserves manager truth and exposes localized error
+        struct FakeLoginItemError: LocalizedError {
+            var errorDescription: String? { "Operation not permitted" }
+        }
+        mock.registerHandler = { throw FakeLoginItemError() }
+        controller.setEnabled(true)
+        XCTAssertEqual(controller.status, .notRegistered)
+        XCTAssertFalse(controller.isEnabled)
+        XCTAssertEqual(controller.errorMessage, "Operation not permitted")
+    }
+
+    func testLocalTokenParserDoesNotResolveUnauthorizedDirectoryWithoutBookmark() {
+        let previousBookmark = UserDefaults.standard.data(forKey: LocalTokenParser.bookmarkDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: LocalTokenParser.bookmarkDefaultsKey)
+        defer {
+            if let previousBookmark {
+                UserDefaults.standard.set(previousBookmark, forKey: LocalTokenParser.bookmarkDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LocalTokenParser.bookmarkDefaultsKey)
+            }
+        }
+
+        let parser = LocalTokenParser()
+        XCTAssertFalse(parser.hasAuthorizedBookmark)
+        XCTAssertNil(parser.resolveAuthorizedDirectoryURL())
+    }
+
+    func testAutoDetectedSubscriptionPlanAndManualOverrideLockInViewModel() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GQuotaAutoPlan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+
+        let geminiFetcher = StubGeminiFetcher(outcome: makeHealthyGeminiOutcome(detectedPlan: .googleAIPro))
+        let agyFetcher = StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome(detectedPlan: .googleAIUltra))
+
+        let vm = QuotaAppViewModel(
+            sessionStore: sessionStore,
+            snapshotStore: AppGroupSnapshotStore(overrideDirectoryURL: tempDir),
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: geminiFetcher,
+            antigravityAdapter: agyFetcher,
+            startSideEffects: false
+        )
+
+        let baseNow = Date()
+
+        // 1. Antigravity takes priority over Gemini when both detect a plan
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: baseNow)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlanSource, .automatic)
+        XCTAssertEqual(vm.bundle.preferences.detectedSubscriptionPlan, .googleAIUltra)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .googleAIUltra)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 249.99, accuracy: 1e-6)
+
+        // 2. When Antigravity detects nil, Gemini fallback applies
+        agyFetcher.outcome = makeHealthyAntigravityOutcome(detectedPlan: nil)
+        geminiFetcher.outcome = makeHealthyGeminiOutcome(detectedPlan: .freeOrPromo)
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: baseNow.addingTimeInterval(120))
+        XCTAssertEqual(vm.bundle.preferences.detectedSubscriptionPlan, .freeOrPromo)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .freeOrPromo)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 0.0, accuracy: 1e-6)
+
+        // 3. Manual selection locks out background refresh overwrite
+        vm.setSubscriptionPlan(.googleAIPro)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlanSource, .manual)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .googleAIPro)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 19.99, accuracy: 1e-6)
+
+        agyFetcher.outcome = makeHealthyAntigravityOutcome(detectedPlan: .googleAIUltra)
+        await vm.performRefresh(isManual: false, bypassCooldown: true, now: baseNow.addingTimeInterval(600))
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .googleAIPro, "Manual plan must not be overwritten by refresh")
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 19.99, accuracy: 1e-6)
+        XCTAssertEqual(vm.bundle.preferences.detectedSubscriptionPlan, .googleAIUltra)
+
+        // 4. Custom cost also locks out overwrite; re-enabling auto-detect restores detected Ultra
+        vm.setSubscriptionMonthlyFeeUSD(35.0)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .custom)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlanSource, .manual)
+
+        await vm.performRefresh(isManual: false, bypassCooldown: true, now: baseNow.addingTimeInterval(1200))
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .custom)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 35.0, accuracy: 1e-6)
+
+        vm.enableAutomaticSubscriptionPlanDetection()
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlanSource, .automatic)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionPlan, .googleAIUltra)
+        XCTAssertEqual(vm.bundle.preferences.subscriptionMonthlyFeeUSD, 249.99, accuracy: 1e-6)
+    }
+
+    func testGeminiPlanBadgeExtractionScriptExcludesChatAndEmails() async throws {
+        let html = """
+        <!doctype html>
+        <html>
+          <body>
+            <header>
+              <span class="plan-badge">Google AI Ultra</span>
+              <span>user@gmail.com</span>
+            </header>
+            <chat-window>
+              <model-response><p>Upgrade to Google AI Ultra or Google AI Pro</p></model-response>
+            </chat-window>
+          </body>
+        </html>
+        """
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let delegate = NavigationWaiter()
+        webView.navigationDelegate = delegate
+        let loaded = XCTestExpectation(description: "Loaded Gemini plan badge fixture")
+        delegate.onFinish = { loaded.fulfill() }
+        webView.loadHTMLString(html, baseURL: URL(string: "https://gemini.google.com/usage"))
+        await fulfillment(of: [loaded], timeout: 5.0)
+
+        let snippets = try await webView.evaluateJavaScript(GeminiWebAdapterV1.planBadgeExtractionScript) as? [String] ?? []
+        XCTAssertFalse(snippets.contains(where: { $0.contains("user@gmail.com") }))
+        XCTAssertFalse(snippets.contains(where: { $0.contains("Upgrade") }))
+        XCTAssertEqual(SubscriptionTierDetector.detectFromDOMBadgeSnippets(snippets), .googleAIUltra)
+    }
+
     private func setDummyGoogleCookie(on store: GoogleSessionStore) async {
         let cookie = HTTPCookie(properties: [
             .domain: ".google.com",
@@ -2168,7 +2783,10 @@ final class GQuotaMacAppTests: XCTestCase {
         await store.websiteDataStore.httpCookieStore.setCookie(cookie)
     }
 
-    private func makeHealthyGeminiOutcome(now: Date = Date()) -> GeminiWebAdapterV1.FetchOutcome {
+    private func makeHealthyGeminiOutcome(
+        now: Date = Date(),
+        detectedPlan: SubscriptionPlanPreset? = nil
+    ) -> GeminiWebAdapterV1.FetchOutcome {
         let snap = QuotaSnapshot(
             service: .gemini,
             fiveHour: QuotaWindow(remainingRatio: 0.8, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
@@ -2177,10 +2795,20 @@ final class GQuotaMacAppTests: XCTestCase {
             syncedAt: now,
             sourceDevice: "TestMac"
         )
-        return GeminiWebAdapterV1.FetchOutcome(snapshot: snap, redactedDiagnostic: nil, errorDetail: nil, hitRateLimit: false, requiresAuth: false)
+        return GeminiWebAdapterV1.FetchOutcome(
+            snapshot: snap,
+            redactedDiagnostic: nil,
+            errorDetail: nil,
+            hitRateLimit: false,
+            requiresAuth: false,
+            detectedPlan: detectedPlan
+        )
     }
 
-    private func makeHealthyAntigravityOutcome(now: Date = Date()) -> AntigravityWebAdapterV1.FetchOutcome {
+    private func makeHealthyAntigravityOutcome(
+        now: Date = Date(),
+        detectedPlan: SubscriptionPlanPreset? = nil
+    ) -> AntigravityWebAdapterV1.FetchOutcome {
         let snap = QuotaSnapshot(
             service: .antigravity,
             fiveHour: QuotaWindow(remainingRatio: 0.45, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
@@ -2189,11 +2817,56 @@ final class GQuotaMacAppTests: XCTestCase {
             syncedAt: now,
             sourceDevice: "TestMac"
         )
-        return AntigravityWebAdapterV1.FetchOutcome(snapshot: snap, redactedDiagnostic: nil, errorDetail: nil, hitRateLimit: false, requiresAuth: false)
+        return AntigravityWebAdapterV1.FetchOutcome(
+            snapshot: snap,
+            redactedDiagnostic: nil,
+            errorDetail: nil,
+            hitRateLimit: false,
+            requiresAuth: false,
+            detectedPlan: detectedPlan
+        )
     }
 }
 
 // MARK: - Test Doubles
+
+private final class MockLaunchAtLoginManager: LaunchAtLoginManaging, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _status: LaunchAtLoginStatus
+    private var _registerCalls = 0
+    private var _unregisterCalls = 0
+    private var _openSettingsCalls = 0
+    var registerHandler: (() throws -> Void)?
+    var unregisterHandler: (() throws -> Void)?
+
+    init(initialStatus: LaunchAtLoginStatus = .notRegistered) {
+        self._status = initialStatus
+    }
+
+    var status: LaunchAtLoginStatus {
+        get { lock.withLock { _status } }
+        set { lock.withLock { _status = newValue } }
+    }
+
+    var currentStatus: LaunchAtLoginStatus { status }
+    var registerCalls: Int { lock.withLock { _registerCalls } }
+    var unregisterCalls: Int { lock.withLock { _unregisterCalls } }
+    var openSettingsCalls: Int { lock.withLock { _openSettingsCalls } }
+
+    func register() throws {
+        lock.withLock { _registerCalls += 1 }
+        try registerHandler?()
+    }
+
+    func unregister() throws {
+        lock.withLock { _unregisterCalls += 1 }
+        try unregisterHandler?()
+    }
+
+    func openSystemSettingsLoginItems() {
+        lock.withLock { _openSettingsCalls += 1 }
+    }
+}
 
 @MainActor
 private final class StubAntigravityFetcher: AntigravityQuotaFetching {

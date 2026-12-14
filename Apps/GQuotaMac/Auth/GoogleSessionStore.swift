@@ -60,6 +60,10 @@ public final class GoogleSessionStore: ObservableObject {
 
     /// Clears all local Google cookies and WebKit website data from this device.
     public func signOutAndClearSession() async {
+        let cookies = await websiteDataStore.httpCookieStore.allCookies()
+        for cookie in cookies {
+            await websiteDataStore.httpCookieStore.deleteCookie(cookie)
+        }
         let allTypes = WKWebsiteDataStore.allWebsiteDataTypes()
         await websiteDataStore.removeData(ofTypes: allTypes, modifiedSince: .distantPast)
     }

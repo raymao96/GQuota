@@ -7,6 +7,7 @@ public struct QuotaCountdownLabel: View {
     public let referenceDate: Date
     public let useLiveRelativeText: Bool
     public let prefix: String
+    public let isLoading: Bool
 
     @Environment(\.gquotaLanguage) private var explicitLanguage
     @Environment(\.locale) private var environmentLocale
@@ -19,27 +20,53 @@ public struct QuotaCountdownLabel: View {
         resetAt: Date,
         referenceDate: Date = Date(),
         useLiveRelativeText: Bool = false,
-        prefix: String = ""
+        prefix: String = "",
+        isLoading: Bool = false
     ) {
         self.resetAt = resetAt
         self.referenceDate = referenceDate
         self.useLiveRelativeText = useLiveRelativeText
         self.prefix = prefix
+        self.isLoading = isLoading
+    }
+
+    nonisolated public static func resolvedText(
+        resetAt: Date,
+        referenceDate: Date,
+        prefix: String = "",
+        isLoading: Bool = false,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        let remainingSeconds = resetAt.timeIntervalSince(referenceDate)
+        if remainingSeconds <= 0 {
+            if isLoading {
+                return GQuotaL10n.string(.uiUpdatingData, language: language)
+            }
+            return GQuotaL10n.string(.timeResetting, language: language)
+        }
+        let formatted = TokenFormatter.formatCountdown(
+            remainingSeconds: remainingSeconds,
+            language: language
+        )
+        return prefix.isEmpty ? formatted : "\(prefix)\(formatted)"
     }
 
     public var body: some View {
-        if useLiveRelativeText {
+        let remainingSeconds = resetAt.timeIntervalSince(referenceDate)
+        if useLiveRelativeText && remainingSeconds > 0 {
             if prefix.isEmpty {
                 Text(resetAt, style: .relative)
             } else {
                 Text("\(prefix)\(Text(resetAt, style: .relative))")
             }
         } else {
-            let formatted = TokenFormatter.formatCountdown(
-                remainingSeconds: resetAt.timeIntervalSince(referenceDate),
+            Text(Self.resolvedText(
+                resetAt: resetAt,
+                referenceDate: referenceDate,
+                prefix: prefix,
+                isLoading: isLoading,
                 language: lang
-            )
-            Text("\(prefix)\(formatted)")
+            ))
         }
     }
 }
@@ -56,6 +83,7 @@ public struct DualConcentricRingMeter: View {
     public var headerFontSize: CGFloat = 12
     public var logoSize: CGFloat = 13
     public var verticalSpacing: CGFloat = 10
+    public var isLoading: Bool = false
 
     @Environment(\.gquotaLanguage) private var explicitLanguage
     @Environment(\.locale) private var environmentLocale
@@ -74,7 +102,8 @@ public struct DualConcentricRingMeter: View {
         includesHeader: Bool = false,
         headerFontSize: CGFloat = 12,
         logoSize: CGFloat = 13,
-        verticalSpacing: CGFloat = 10
+        verticalSpacing: CGFloat = 10,
+        isLoading: Bool = false
     ) {
         self.snapshot = snapshot
         self.mode = mode
@@ -86,6 +115,7 @@ public struct DualConcentricRingMeter: View {
         self.headerFontSize = headerFontSize
         self.logoSize = logoSize
         self.verticalSpacing = verticalSpacing
+        self.isLoading = isLoading
     }
 
     public var body: some View {
@@ -142,36 +172,38 @@ public struct DualConcentricRingMeter: View {
                     .frame(width: innerDiameter, height: innerDiameter)
 
                 // Center Readouts (Two-Row Aligned Columns)
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 4, verticalSpacing: 4) {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 2.5, verticalSpacing: 2.5) {
                     GridRow {
                         Text(TokenFormatter.formatPercent(fhRatio))
-                            .font(.system(size: ringDiameter * 0.165, weight: .bold, design: .rounded))
+                            .font(.system(size: ringDiameter * 0.142, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(AuroraPalette.primaryText(for: scheme))
                             .gridColumnAlignment(.trailing)
                         Text(GQuotaL10n.string(.label5H, language: lang))
-                            .font(.system(size: ringDiameter * 0.095, weight: .semibold, design: .rounded))
+                            .font(.system(size: ringDiameter * 0.088, weight: .semibold, design: .rounded))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.65)
+                            .minimumScaleFactor(0.75)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
                             .gridColumnAlignment(.leading)
                     }
 
                     GridRow {
                         Text(TokenFormatter.formatPercent(wkRatio))
-                            .font(.system(size: ringDiameter * 0.135, weight: .semibold, design: .rounded))
+                            .font(.system(size: ringDiameter * 0.122, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(AuroraPalette.primaryText(for: scheme).opacity(0.9))
                         Text(GQuotaL10n.string(.labelWeek, language: lang))
-                            .font(.system(size: ringDiameter * 0.09, weight: .medium, design: .rounded))
+                            .font(.system(size: ringDiameter * 0.084, weight: .medium, design: .rounded))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.65)
+                            .minimumScaleFactor(0.75)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
                     }
                 }
-                .frame(maxWidth: innerDiameter - innerWidth - max(9, ringDiameter * 0.105))
+                .frame(maxWidth: innerDiameter - innerWidth - 4)
             }
             .frame(width: ringDiameter, height: ringDiameter)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -186,7 +218,8 @@ public struct DualConcentricRingMeter: View {
                         resetAt: countdownWindow.resetAt,
                         referenceDate: referenceDate,
                         useLiveRelativeText: useLiveRelativeText,
-                        prefix: GQuotaL10n.string(.labelResetPrefix, language: lang)
+                        prefix: GQuotaL10n.string(.labelResetPrefix, language: lang),
+                        isLoading: isLoading
                     )
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     .monospacedDigit()
@@ -211,8 +244,8 @@ public struct DualConcentricRingMeter: View {
     }
 
     private var tooltipText: String {
-        let fh = TokenFormatter.formatCountdown(remainingSeconds: snapshot.fiveHour.remainingTime(at: referenceDate), language: lang)
-        let wk = TokenFormatter.formatCountdown(remainingSeconds: snapshot.weekly.remainingTime(at: referenceDate), language: lang)
+        let fh = QuotaCountdownLabel.resolvedText(resetAt: snapshot.fiveHour.resetAt, referenceDate: referenceDate, isLoading: isLoading, language: lang)
+        let wk = QuotaCountdownLabel.resolvedText(resetAt: snapshot.weekly.resetAt, referenceDate: referenceDate, isLoading: isLoading, language: lang)
         return GQuotaL10n.format(.ringTooltipFormat, language: lang, snapshot.service.displayName, fh, wk)
     }
 }
@@ -549,22 +582,30 @@ public struct StyleADetailedLargeView: View {
 public struct StatusBadgeCapsule: View {
     public let label: String
     public let tint: Color
+    public var isSubtle: Bool = false
 
-    public init(label: String, tint: Color) {
+    public init(label: String, tint: Color, isSubtle: Bool = false) {
         self.label = label
         self.tint = tint
+        self.isSubtle = isSubtle
     }
 
     public var body: some View {
         Text(label)
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
-            .foregroundStyle(tint)
+            .font(.system(size: 10, weight: isSubtle ? .medium : .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(tint.opacity(isSubtle ? 0.92 : 1.0))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(
                 Capsule()
-                    .fill(tint.opacity(0.12))
-                    .overlay(Capsule().stroke(tint.opacity(0.45), lineWidth: 0.8))
+                    .fill(tint.opacity(isSubtle ? 0.05 : 0.12))
+                    .overlay(
+                        Capsule()
+                            .stroke(tint.opacity(isSubtle ? 0.32 : 0.45), lineWidth: isSubtle ? 0.75 : 0.8)
+                    )
             )
     }
 }
