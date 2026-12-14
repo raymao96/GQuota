@@ -3,20 +3,25 @@ import CoreServices
 import GQuotaCore
 
 /// Read-only watcher (`FSEvents`) and parser for local official token usage archives (`~/.gemini/antigravity/`).
-/// Extracts numeric token totals and dates only — strictly never reads or stores prompt content.
+/// Extracts token statistics and local session titles/summaries strictly for local UI display.
 public final class LocalTokenParser: @unchecked Sendable {
     public static let bookmarkDefaultsKey = "GQuota.AntigravityDirectoryBookmark"
 
     private var eventStream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "io.github.gquota.fsevents", qos: .utility)
     private var debounceWorkItem: DispatchWorkItem?
+    private let lock = NSLock()
     private var securityScopedURL: URL?
+    private let incrementalScanner = LocalArchiveIncrementalScanner()
 
     public init() {}
 
     deinit {
         stopWatching()
-        securityScopedURL?.stopAccessingSecurityScopedResource()
+        lock.withLock {
+            securityScopedURL?.stopAccessingSecurityScopedResource()
+            securityScopedURL = nil
+        }
     }
 
     /// Returns the user's real home directory path (via POSIX `getpwuid`) rather than the App Sandbox container.
@@ -32,22 +37,35 @@ public final class LocalTokenParser: @unchecked Sendable {
         UserDefaults.standard.data(forKey: Self.bookmarkDefaultsKey) != nil
     }
 
+    /// Resolves only the user-authorized Security-Scoped Bookmark directory (returns `nil` when not authorized,
+    /// avoiding unprompted disk probes outside the App Sandbox container on startup).
+    public func resolveAuthorizedDirectoryURL() -> URL? {
+        guard let bookmarkData = UserDefaults.standard.data(forKey: Self.bookmarkDefaultsKey) else {
+            return nil
+        }
+        if let existing = lock.withLock({ securityScopedURL }) {
+            return existing
+        }
+        var isStale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: bookmarkData,
+            options: [.withSecurityScope],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ), url.startAccessingSecurityScopedResource() else {
+            return nil
+        }
+        lock.withLock {
+            securityScopedURL?.stopAccessingSecurityScopedResource()
+            securityScopedURL = url
+        }
+        return url
+    }
+
     /// Resolves the authorized directory URL (Security-Scoped Bookmark first, falling back to `~/.gemini/antigravity`).
     public func resolveDirectoryURL() -> URL {
-        if let bookmarkData = UserDefaults.standard.data(forKey: Self.bookmarkDefaultsKey) {
-            var isStale = false
-            if let url = try? URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            ) {
-                if url.startAccessingSecurityScopedResource() {
-                    securityScopedURL?.stopAccessingSecurityScopedResource()
-                    securityScopedURL = url
-                    return url
-                }
-            }
+        if let authorized = resolveAuthorizedDirectoryURL() {
+            return authorized
         }
         return Self.realUserHomeDirectoryURL
             .appendingPathComponent(".gemini", isDirectory: true)
@@ -62,6 +80,10 @@ public final class LocalTokenParser: @unchecked Sendable {
             relativeTo: nil
         )
         UserDefaults.standard.set(data, forKey: Self.bookmarkDefaultsKey)
+        lock.withLock {
+            securityScopedURL?.stopAccessingSecurityScopedResource()
+            securityScopedURL = nil
+        }
     }
 
     /// Reads local token totals (`todayTokens` and `weekTokens`) strictly read-only.
@@ -77,6 +99,29 @@ public final class LocalTokenParser: @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    /// Incrementally scans `pricing_ledger_v1.json`, `token_usage_archive_v2.json`, and session archives
+    /// strictly read-only, using modification-time caching unless `forceRescan` is true.
+    public func scanArchive(
+        from directoryURL: URL? = nil,
+        referenceDate: Date = Date(),
+        forceRescan: Bool = false
+    ) -> LocalTokenArchiveParser.ScanResult {
+        let dir = directoryURL ?? resolveDirectoryURL()
+        return incrementalScanner.scan(
+            directoryURL: dir,
+            referenceDate: referenceDate,
+            forceRescan: forceRescan
+        )
+    }
+
+    public var currentSyncStatus: LocalArchiveSyncStatus {
+        incrementalScanner.currentSyncStatus()
+    }
+
+    public func clearCache() {
+        incrementalScanner.clearCache()
     }
 
     /// Starts an `FSEvents` stream monitoring the local directory with 1.5s debounce.

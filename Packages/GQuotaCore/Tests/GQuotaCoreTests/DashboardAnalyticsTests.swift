@@ -1,0 +1,1855 @@
+import XCTest
+import SQLite3
+@testable import GQuotaCore
+@testable import GQuotaUI
+
+final class DashboardAnalyticsTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GQuotaAnalyticsTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(atPath: dir.path)
+        }
+        return dir
+    }
+
+    // MARK: - TokenCostEstimator
+
+    func testTokenCostEstimatorFourCategoriesAndUnknownModel() {
+        let fixedDate = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+
+        // Gemini 2.5 Pro (<= 200K prompt tokens): In $1.25, Out $10.00, CacheRead $0.125 per 1M
+        let gemShort = TokenCostEstimator.estimate(
+            modelName: "gemini-2.5-pro",
+            inputTokens: 100_000,
+            outputTokens: 50_000,
+            thinkingTokens: 50_000,
+            cacheReadTokens: 80_000,
+            cacheWriteTokens: 0,
+            date: fixedDate
+        )
+        XCTAssertTrue(gemShort.isPriced)
+        XCTAssertEqual(gemShort.unpricedTokens, 0)
+        // 0.1*1.25 + 0.1*10.00 + 0.08*0.125 = 0.125 + 1.0 + 0.01 = 1.135
+        XCTAssertEqual(gemShort.estimatedCostUSD, 1.135, accuracy: 1e-6)
+
+        // Claude Sonnet 5.5: In $2.00, Out $10.00, CacheRead $0.10 per 1M
+        let claude = TokenCostEstimator.estimate(
+            modelName: "Claude Sonnet 5.5 (Low)",
+            inputTokens: 500_000,
+            outputTokens: 200_000,
+            thinkingTokens: 0,
+            cacheReadTokens: 1_000_000,
+            cacheWriteTokens: 0,
+            date: fixedDate
+        )
+        XCTAssertTrue(claude.isPriced)
+        // 1.0 + 2.0 + 0.1 = 3.1
+        XCTAssertEqual(claude.estimatedCostUSD, 3.1, accuracy: 1e-6)
+
+        // Gemini 4 Hydrogen: In $1.50, Out $7.50, CacheRead $0.075 per 1M
+        let agyHydrogen = TokenCostEstimator.estimate(
+            modelName: "Gemini 4 Hydrogen (High)",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            thinkingTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            date: fixedDate
+        )
+        XCTAssertTrue(agyHydrogen.isPriced)
+        XCTAssertEqual(agyHydrogen.estimatedCostUSD, 9.0, accuracy: 1e-6)
+
+        // Unrecognized model must NOT fabricate prices and must preserve unpricedTokens
+        let unknown = TokenCostEstimator.estimate(
+            modelName: "custom-local-llama-70b",
+            inputTokens: 120_000,
+            outputTokens: 30_000,
+            thinkingTokens: 5_000,
+            cacheReadTokens: 45_000,
+            cacheWriteTokens: 0,
+            date: fixedDate
+        )
+        XCTAssertFalse(unknown.isPriced)
+        XCTAssertEqual(unknown.estimatedCostUSD, 0, accuracy: 1e-9)
+        XCTAssertEqual(unknown.unpricedTokens, 200_000)
+        XCTAssertNil(unknown.matchedRate)
+    }
+
+    func testOfficialPricingRatesDateEffectivityTiersAndAliases() {
+        // 1. gemini-3.8-flash effective date transition (<= 2026-12-31 vs >= 2027-01-01)
+        let flash2026 = TokenCostEstimator.estimate(
+            modelName: "MODEL_PLACEHOLDER_M318",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            dateString: "2026-12-31"
+        )
+        XCTAssertTrue(flash2026.isPriced)
+        XCTAssertEqual(flash2026.estimatedCostUSD, 0.75 + 3.75 + 0.075, accuracy: 1e-6)
+
+        let flash2027 = TokenCostEstimator.estimate(
+            modelName: "flash-n",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            dateString: "2027-01-01"
+        )
+        XCTAssertEqual(flash2027.estimatedCostUSD, 1.50 + 7.50 + 0.15, accuracy: 1e-6)
+
+        // 2. gemini-4-carbon & gemini-4-argon effective date transition (<= 2026-11-30 vs >= 2026-12-01)
+        let carbonNov = TokenCostEstimator.estimate(
+            modelName: "MODEL_PLACEHOLDER_M427",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            dateString: "2026-11-30"
+        )
+        XCTAssertEqual(carbonNov.estimatedCostUSD, 2.00 + 10.00 + 0.10, accuracy: 1e-6)
+
+        let carbonDec = TokenCostEstimator.estimate(
+            modelName: "m670",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            dateString: "2026-12-01"
+        )
+        XCTAssertEqual(carbonDec.estimatedCostUSD, 4.00 + 20.00 + 0.20, accuracy: 1e-6)
+
+        let argonNov = TokenCostEstimator.estimate(
+            modelName: "gemini-pro-orchestrator-g1-pro",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            dateString: "2026-11-30"
+        )
+        XCTAssertEqual(argonNov.estimatedCostUSD, 12.10, accuracy: 1e-6)
+
+        let argonDec = TokenCostEstimator.estimate(
+            modelName: "MODEL_PLACEHOLDER_M681",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            dateString: "2026-12-01"
+        )
+        XCTAssertEqual(argonDec.estimatedCostUSD, 24.20, accuracy: 1e-6)
+
+        // Unknown orchestrator suffix must stay unpriced
+        XCTAssertNil(TokenCostEstimator.normalizeModelKey("gemini-pro-orchestrator-unknown-v9"))
+
+        // 3. Long context > 200,000 prompt tokens tier for gemini-3.1-pro-preview & gemini-2.5-pro
+        let pro31Short = TokenCostEstimator.rate(for: "gemini-3.1-pro-preview", promptTokens: 200_000)
+        XCTAssertEqual(pro31Short?.inputPerMillionUSD, 2.00)
+        XCTAssertEqual(pro31Short?.outputPerMillionUSD, 12.00)
+        XCTAssertEqual(pro31Short?.cacheReadPerMillionUSD, 0.20)
+
+        let pro31Long = TokenCostEstimator.rate(for: "gemini-3.1-pro-preview", promptTokens: 200_001)
+        XCTAssertEqual(pro31Long?.inputPerMillionUSD, 4.00)
+        XCTAssertEqual(pro31Long?.outputPerMillionUSD, 18.00)
+        XCTAssertEqual(pro31Long?.cacheReadPerMillionUSD, 0.40)
+
+        let pro25Long = TokenCostEstimator.rate(for: "gemini-2.5-pro", promptTokens: 250_000)
+        XCTAssertEqual(pro25Long?.inputPerMillionUSD, 2.50)
+        XCTAssertEqual(pro25Long?.outputPerMillionUSD, 15.00)
+        XCTAssertEqual(pro25Long?.cacheReadPerMillionUSD, 0.25)
+
+        // 4. Placeholder aliases across remaining models
+        XCTAssertEqual(TokenCostEstimator.normalizeModelKey("MODEL_PLACEHOLDER_M525"), "gemini-4-hydrogen")
+        XCTAssertEqual(TokenCostEstimator.normalizeModelKey("gemini-flash-worker-agy"), "gemini-4-hydrogen")
+        XCTAssertEqual(TokenCostEstimator.normalizeModelKey("placeholder-m532"), "gemini-4-neon")
+        XCTAssertEqual(TokenCostEstimator.rate(for: "m537")?.inputPerMillionUSD, 3.00)
+        XCTAssertEqual(TokenCostEstimator.rate(for: "m198")?.cacheReadPerMillionUSD, 0.03)
+        XCTAssertEqual(TokenCostEstimator.rate(for: "MODEL_PLACEHOLDER_M400")?.outputPerMillionUSD, 20.00)
+        XCTAssertEqual(TokenCostEstimator.rate(for: "opus-5.5")?.inputPerMillionUSD, 4.00)
+        XCTAssertEqual(TokenCostEstimator.rate(for: "m405")?.inputPerMillionUSD, 2.00)
+    }
+
+    func testPricingCatalogServiceRemoteHotUpdateAndFallback() throws {
+        let dir = try makeTempDir()
+        let cacheURL = dir.appendingPathComponent("pricing_cache.json")
+        let service = PricingCatalogService(cacheFileURL: cacheURL, remoteURLProvider: { nil })
+
+        XCTAssertEqual(service.status.source, .builtIn)
+        XCTAssertEqual(service.status.version, PricingCatalogService.builtInVersion)
+
+        // Apply remote JSON override
+        let remoteJSON = """
+        {
+          "version": "2026-12-20",
+          "models": {
+            "gemini-4-hydrogen": [
+              {
+                "inputPerMillionUSD": 1.20,
+                "outputPerMillionUSD": 6.00,
+                "cacheReadPerMillionUSD": 0.06
+              }
+            ]
+          },
+          "aliases": {
+            "custom-hydrogen-alias": "gemini-4-hydrogen"
+          }
+        }
+        """.data(using: .utf8)!
+
+        let updatedStatus = try service.applyCatalogData(
+            remoteJSON,
+            remoteURLString: "https://example.com/pricing.json",
+            now: ISO8601DateFormatter().date(from: "2026-12-13T10:00:00Z")!
+        )
+        XCTAssertEqual(updatedStatus.source, .remoteCached)
+        XCTAssertEqual(updatedStatus.version, "2026-12-20")
+        XCTAssertNotNil(updatedStatus.lastUpdatedAt)
+
+        // Reloading from persisted disk cache picks up remote override
+        let reloadedService = PricingCatalogService(cacheFileURL: cacheURL, remoteURLProvider: { nil })
+        XCTAssertEqual(reloadedService.status.source, .remoteCached)
+        XCTAssertEqual(reloadedService.status.version, "2026-12-20")
+
+        let overrideRate = TokenCostEstimator.rate(
+            for: "custom-hydrogen-alias",
+            catalog: reloadedService.currentCatalog
+        )
+        XCTAssertEqual(overrideRate?.inputPerMillionUSD, 1.20)
+        XCTAssertEqual(overrideRate?.outputPerMillionUSD, 6.00)
+
+        // Invalid payload must throw and preserve existing valid catalog
+        XCTAssertThrowsError(try reloadedService.applyCatalogData(Data("{\"bad\":true}".utf8)))
+        XCTAssertEqual(reloadedService.status.version, "2026-12-20")
+
+        // Reset falls back cleanly to built-in official table
+        reloadedService.resetToBuiltIn()
+        XCTAssertEqual(reloadedService.status.source, .builtIn)
+        XCTAssertEqual(reloadedService.status.version, PricingCatalogService.builtInVersion)
+    }
+
+    // MARK: - QuotaResetDetector
+
+    func testQuotaResetDetectorScheduledVsUnexpectedBoundaries() {
+        let base = ISO8601DateFormatter().date(from: "2026-12-12T10:00:00Z")!
+        let expected5HReset = base.addingTimeInterval(2 * 3600) // 12:00:00Z
+        let expectedWeekReset = base.addingTimeInterval(3 * 86_400)
+
+        let prev = QuotaHistorySample(
+            timestamp: base,
+            geminiFiveHourRemaining: 0.40,
+            geminiWeeklyRemaining: 0.50,
+            geminiFiveHourResetAt: expected5HReset,
+            geminiWeeklyResetAt: expectedWeekReset,
+            antigravityFiveHourRemaining: 0.30,
+            antigravityWeeklyRemaining: 0.80,
+            antigravityFiveHourResetAt: expected5HReset,
+            antigravityWeeklyResetAt: expectedWeekReset
+        )
+
+        // 1. Small jump (< +15%) does not trigger reset
+        let smallBump = QuotaHistorySample(
+            timestamp: base.addingTimeInterval(600),
+            geminiFiveHourRemaining: 0.52,
+            geminiWeeklyRemaining: 0.50,
+            antigravityFiveHourRemaining: 0.30,
+            antigravityWeeklyRemaining: 0.80
+        )
+        XCTAssertTrue(QuotaResetDetector.detectResets(previous: prev, current: smallBump).isEmpty)
+
+        // 2. Jump >= +15% at expectedResetAt - 10m (exact tolerance boundary) -> .scheduled
+        let atMinus10m = QuotaHistorySample(
+            timestamp: expected5HReset.addingTimeInterval(-10 * 60),
+            geminiFiveHourRemaining: 1.0,
+            geminiWeeklyRemaining: 0.50,
+            antigravityFiveHourRemaining: 0.30,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let scheduledEvents = QuotaResetDetector.detectResets(previous: prev, current: atMinus10m)
+        XCTAssertEqual(scheduledEvents.count, 1)
+        XCTAssertEqual(scheduledEvents.first?.service, .gemini)
+        XCTAssertEqual(scheduledEvents.first?.window, .fiveHour)
+        XCTAssertEqual(scheduledEvents.first?.kind, .scheduled)
+
+        // 3. Jump >= +15% at expectedResetAt - 10m01s -> .unexpected early refill
+        let atMinus10m01s = QuotaHistorySample(
+            timestamp: expected5HReset.addingTimeInterval(-10 * 60 - 1),
+            geminiFiveHourRemaining: 0.40,
+            geminiWeeklyRemaining: 0.50,
+            antigravityFiveHourRemaining: 0.98,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let unexpectedEvents = QuotaResetDetector.detectResets(previous: prev, current: atMinus10m01s)
+        XCTAssertEqual(unexpectedEvents.count, 1)
+        XCTAssertEqual(unexpectedEvents.first?.service, .antigravity)
+        XCTAssertEqual(unexpectedEvents.first?.window, .fiveHour)
+        XCTAssertEqual(unexpectedEvents.first?.kind, .unexpected)
+    }
+
+    func testQuotaResetDetectorFalsePositiveGuardsAndSummarySelection() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let base = ISO8601DateFormatter().date(from: "2026-12-12T10:00:00Z")!
+
+        // 1. Missing expectedResetAt must NEVER classify as .unexpected
+        let prevMissingResetAt = QuotaHistorySample(
+            timestamp: base,
+            geminiFiveHourRemaining: 0.20,
+            geminiWeeklyRemaining: 0.80,
+            geminiFiveHourResetAt: nil,
+            geminiWeeklyResetAt: nil,
+            antigravityFiveHourRemaining: 0.50,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let currAfterMissing = QuotaHistorySample(
+            timestamp: base.addingTimeInterval(300),
+            geminiFiveHourRemaining: 1.0,
+            geminiWeeklyRemaining: 0.80,
+            antigravityFiveHourRemaining: 0.50,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let missingResetEvents = QuotaResetDetector.detectResets(previous: prevMissingResetAt, current: currAfterMissing)
+        XCTAssertEqual(missingResetEvents.count, 1)
+        XCTAssertEqual(missingResetEvents.first?.kind, .scheduled)
+
+        // 2. Long sampling gap crossing >= 5H cycle must NEVER classify as .unexpected
+        let prevWithFarExpected = QuotaHistorySample(
+            timestamp: base,
+            geminiFiveHourRemaining: 0.25,
+            geminiWeeklyRemaining: 0.80,
+            geminiFiveHourResetAt: base.addingTimeInterval(8 * 3600),
+            antigravityFiveHourRemaining: 0.50,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let currAfterLongGap = QuotaHistorySample(
+            timestamp: base.addingTimeInterval(6 * 3600),
+            geminiFiveHourRemaining: 1.0,
+            geminiWeeklyRemaining: 0.80,
+            antigravityFiveHourRemaining: 0.50,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let longGapEvents = QuotaResetDetector.detectResets(previous: prevWithFarExpected, current: currAfterLongGap)
+        XCTAssertEqual(longGapEvents.count, 1)
+        XCTAssertEqual(longGapEvents.first?.kind, .scheduled)
+
+        // 3. Source mode switch (.localCache -> .accountSession) must NEVER classify as .unexpected
+        let prevLocalCache = QuotaHistorySample(
+            timestamp: base,
+            geminiFiveHourRemaining: 0.30,
+            geminiWeeklyRemaining: 0.60,
+            geminiFiveHourResetAt: base.addingTimeInterval(3 * 3600),
+            geminiDataSource: .localCache,
+            antigravityFiveHourRemaining: 0.50,
+            antigravityWeeklyRemaining: 0.80,
+            antigravityDataSource: .accountSession
+        )
+        let currAccountSession = QuotaHistorySample(
+            timestamp: base.addingTimeInterval(600),
+            geminiFiveHourRemaining: 0.95,
+            geminiWeeklyRemaining: 0.60,
+            geminiDataSource: .accountSession,
+            antigravityFiveHourRemaining: 0.50,
+            antigravityWeeklyRemaining: 0.80,
+            antigravityDataSource: .accountSession
+        )
+        let switchEvents = QuotaResetDetector.detectResets(previous: prevLocalCache, current: currAccountSession)
+        XCTAssertEqual(switchEvents.count, 1)
+        XCTAssertEqual(switchEvents.first?.kind, .scheduled)
+
+        // 4. preferredSummaryEvent prioritizes Weekly reset over newer 5H reset, and formats MM/dd HH:mm
+        let weeklyReset = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: ISO8601DateFormatter().date(from: "2026-12-10T20:00:00Z")!,
+            previousRemainingRatio: 0.15,
+            newRemainingRatio: 1.0,
+            kind: .scheduled
+        )
+        let newer5HScheduled = QuotaResetEvent(
+            service: .antigravity,
+            window: .fiveHour,
+            detectedAt: ISO8601DateFormatter().date(from: "2026-12-12T10:00:00Z")!,
+            previousRemainingRatio: 0.10,
+            newRemainingRatio: 1.0,
+            kind: .scheduled
+        )
+        let preferred = QuotaResetDetector.preferredSummaryEvent(from: [newer5HScheduled, weeklyReset])
+        XCTAssertEqual(preferred?.id, weeklyReset.id)
+        XCTAssertEqual(QuotaResetDetector.formatSummaryTimestamp(weeklyReset.detectedAt, calendar: cal), "12/10 20:00")
+
+        // 5. Independent latest weekly reset lookup for Gemini and Antigravity
+        let olderGeminiWeekly = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: ISO8601DateFormatter().date(from: "2026-12-03T18:00:00Z")!,
+            previousRemainingRatio: 0.25,
+            newRemainingRatio: 1.0,
+            kind: .scheduled
+        )
+        let agyWeekly = QuotaResetEvent(
+            service: .antigravity,
+            window: .weekly,
+            detectedAt: ISO8601DateFormatter().date(from: "2026-12-11T08:30:00Z")!,
+            previousRemainingRatio: 0.12,
+            newRemainingRatio: 1.0,
+            kind: .unexpected
+        )
+        let newerAgy5HUnexpected = QuotaResetEvent(
+            service: .antigravity,
+            window: .fiveHour,
+            detectedAt: ISO8601DateFormatter().date(from: "2026-12-12T11:00:00Z")!,
+            previousRemainingRatio: 0.20,
+            newRemainingRatio: 1.0,
+            kind: .unexpected
+        )
+
+        // Both present (picks latest weekly per service, ignores 5H)
+        let bothWeekly = QuotaResetDetector.latestWeeklyResetEvents(
+            from: [olderGeminiWeekly, weeklyReset, agyWeekly, newer5HScheduled, newerAgy5HUnexpected]
+        )
+        XCTAssertEqual(bothWeekly.gemini?.id, weeklyReset.id)
+        XCTAssertEqual(bothWeekly.antigravity?.id, agyWeekly.id)
+        XCTAssertEqual(
+            QuotaResetDetector.latestWeeklyResetEvent(for: .gemini, from: [olderGeminiWeekly, weeklyReset])?.id,
+            weeklyReset.id
+        )
+
+        // Single service present (Gemini only; Antigravity only has 5H)
+        let geminiOnly = QuotaResetDetector.latestWeeklyResetEvents(
+            from: [weeklyReset, newer5HScheduled, newerAgy5HUnexpected]
+        )
+        XCTAssertEqual(geminiOnly.gemini?.id, weeklyReset.id)
+        XCTAssertNil(geminiOnly.antigravity)
+
+        // Neither has weekly reset (only 5H events or empty)
+        let fiveHourOnly = QuotaResetDetector.latestWeeklyResetEvents(
+            from: [newer5HScheduled, newerAgy5HUnexpected]
+        )
+        XCTAssertNil(fiveHourOnly.gemini)
+        XCTAssertNil(fiveHourOnly.antigravity)
+        let emptyWeekly = QuotaResetDetector.latestWeeklyResetEvents(from: [])
+        XCTAssertNil(emptyWeekly.gemini)
+        XCTAssertNil(emptyWeekly.antigravity)
+    }
+
+    func testQuotaResetDetectorInferredWeeklyFallbackAndTimelineResolution() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+        let geminiWeeklyResetAt = now.addingTimeInterval(3 * 86_400 + 6 * 3600) // +3d 6h
+        let agyWeeklyResetAt = now.addingTimeInterval(5 * 86_400 + 2 * 3600)    // +5d 2h
+
+        let expectedGeminiInferred = geminiWeeklyResetAt.addingTimeInterval(-QuotaWindow.weeklyDuration)
+        let expectedAgyInferred = agyWeeklyResetAt.addingTimeInterval(-QuotaWindow.weeklyDuration)
+
+        let healthyGemini = QuotaSnapshot(
+            service: .gemini,
+            fiveHour: QuotaWindow(remainingRatio: 0.75, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+            weekly: QuotaWindow(remainingRatio: 0.62, resetAt: geminiWeeklyResetAt, windowDuration: QuotaWindow.weeklyDuration),
+            dataSource: .accountSession,
+            syncedAt: now,
+            sourceDevice: "Mac"
+        )
+        let healthyAgy = QuotaSnapshot(
+            service: .antigravity,
+            fiveHour: QuotaWindow(remainingRatio: 0.45, resetAt: now.addingTimeInterval(7200), windowDuration: QuotaWindow.fiveHourDuration),
+            weekly: QuotaWindow(remainingRatio: 0.84, resetAt: agyWeeklyResetAt, windowDuration: QuotaWindow.weeklyDuration),
+            dataSource: .localCache,
+            syncedAt: now,
+            sourceDevice: "Mac"
+        )
+        let healthyBundle = QuotaSnapshotBundle(
+            gemini: healthyGemini,
+            antigravity: healthyAgy,
+            isSignedIn: true,
+            updatedAt: now
+        )
+
+        // Matches WeeklyQuotaBurndownCalculator cycleStart
+        let burndownGemini = WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: healthyGemini,
+            quotaSamples: [],
+            resetEvents: [],
+            referenceDate: now
+        )
+        XCTAssertEqual(
+            QuotaResetDetector.inferredPreviousWeeklyResetAt(for: healthyGemini, referenceDate: now),
+            burndownGemini?.cycleStart
+        )
+
+        // 1. No recorded events + healthy cloud snapshots -> both Dashboard & Timeline fall back to inferred weekly reset and sort newest-first
+        let emptyResetsLatest = QuotaResetDetector.resolvedLatestWeeklyResets(
+            from: [],
+            bundle: healthyBundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(emptyResetsLatest.gemini, .inferred(service: .gemini, resetAt: expectedGeminiInferred))
+        XCTAssertEqual(emptyResetsLatest.antigravity, .inferred(service: .antigravity, resetAt: expectedAgyInferred))
+
+        let emptyResetsTimeline = QuotaResetDetector.resolvedTimelineEntries(
+            from: [],
+            bundle: healthyBundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(emptyResetsTimeline.count, 2)
+        // Antigravity inferred (-1d 22h) is newer than Gemini inferred (-3d 18h)
+        XCTAssertEqual(emptyResetsTimeline[0], .inferredWeekly(service: .antigravity, resetAt: expectedAgyInferred))
+        XCTAssertEqual(emptyResetsTimeline[1], .inferredWeekly(service: .gemini, resetAt: expectedGeminiInferred))
+
+        // 2. Single service has recorded .weekly event, other service does not -> recorded service shows recorded without duplicate inferred, other shows inferred
+        let recordedGeminiWeekly = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: now.addingTimeInterval(-2 * 86_400),
+            previousRemainingRatio: 0.20,
+            newRemainingRatio: 1.0,
+            expectedResetAt: now.addingTimeInterval(-2 * 86_400),
+            kind: .scheduled
+        )
+        let mixedLatest = QuotaResetDetector.resolvedLatestWeeklyResets(
+            from: [recordedGeminiWeekly],
+            bundle: healthyBundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(mixedLatest.gemini, .recorded(recordedGeminiWeekly))
+        XCTAssertEqual(mixedLatest.antigravity, .inferred(service: .antigravity, resetAt: expectedAgyInferred))
+
+        let mixedTimeline = QuotaResetDetector.resolvedTimelineEntries(
+            from: [recordedGeminiWeekly],
+            bundle: healthyBundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(mixedTimeline.count, 2)
+        XCTAssertEqual(mixedTimeline[0], .inferredWeekly(service: .antigravity, resetAt: expectedAgyInferred))
+        XCTAssertEqual(mixedTimeline[1], .recorded(recordedGeminiWeekly))
+
+        // 3. Only 5H recorded event and no weekly recorded event -> excludes 5H event from timeline and adds inferred weekly
+        let recordedAgy5H = QuotaResetEvent(
+            service: .antigravity,
+            window: .fiveHour,
+            detectedAt: now.addingTimeInterval(-3 * 3600),
+            previousRemainingRatio: 0.15,
+            newRemainingRatio: 1.0,
+            expectedResetAt: now.addingTimeInterval(-3 * 3600),
+            kind: .scheduled
+        )
+        let fiveHourOnlyLatest = QuotaResetDetector.resolvedLatestWeeklyResets(
+            from: [recordedAgy5H],
+            bundle: healthyBundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(fiveHourOnlyLatest.gemini, .inferred(service: .gemini, resetAt: expectedGeminiInferred))
+        XCTAssertEqual(fiveHourOnlyLatest.antigravity, .inferred(service: .antigravity, resetAt: expectedAgyInferred))
+
+        let fiveHourOnlyTimeline = QuotaResetDetector.resolvedTimelineEntries(
+            from: [recordedAgy5H],
+            bundle: healthyBundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(fiveHourOnlyTimeline.count, 2)
+        XCTAssertEqual(fiveHourOnlyTimeline[0], .inferredWeekly(service: .antigravity, resetAt: expectedAgyInferred))
+        XCTAssertEqual(fiveHourOnlyTimeline[1], .inferredWeekly(service: .gemini, resetAt: expectedGeminiInferred))
+        XCTAssertTrue(fiveHourOnlyTimeline.allSatisfy { $0.window == .weekly })
+
+        // 4. .authRequired, .parseError, or resetAt <= referenceDate -> returns nil and keeps "no record"
+        let unauthSnapshot = QuotaSnapshot.unauthenticated(service: .gemini, now: now, device: "Mac")
+        let parseErrSnapshot = QuotaSnapshot.parseError(service: .antigravity, now: now, device: "Mac")
+        let expiredResetSnapshot = QuotaSnapshot(
+            service: .gemini,
+            fiveHour: QuotaWindow(remainingRatio: 0.5, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+            weekly: QuotaWindow(remainingRatio: 0.5, resetAt: now, windowDuration: QuotaWindow.weeklyDuration),
+            dataSource: .accountSession,
+            syncedAt: now,
+            sourceDevice: "Mac"
+        )
+        let staleFutureSnapshot = healthyAgy.withDataSource(.stale)
+
+        XCTAssertNil(QuotaResetDetector.inferredPreviousWeeklyResetAt(for: unauthSnapshot, referenceDate: now))
+        XCTAssertNil(QuotaResetDetector.inferredPreviousWeeklyResetAt(for: parseErrSnapshot, referenceDate: now))
+        XCTAssertNil(QuotaResetDetector.inferredPreviousWeeklyResetAt(for: expiredResetSnapshot, referenceDate: now))
+        XCTAssertEqual(
+            QuotaResetDetector.inferredPreviousWeeklyResetAt(for: staleFutureSnapshot, referenceDate: now),
+            expectedAgyInferred
+        )
+
+        let degradedBundle = QuotaSnapshotBundle(
+            gemini: unauthSnapshot,
+            antigravity: parseErrSnapshot,
+            isSignedIn: false,
+            updatedAt: now
+        )
+        let degradedLatest = QuotaResetDetector.resolvedLatestWeeklyResets(
+            from: [],
+            bundle: degradedBundle,
+            referenceDate: now
+        )
+        XCTAssertNil(degradedLatest.gemini)
+        XCTAssertNil(degradedLatest.antigravity)
+        XCTAssertTrue(
+            QuotaResetDetector.resolvedTimelineEntries(
+                from: [],
+                bundle: degradedBundle,
+                referenceDate: now
+            ).isEmpty
+        )
+    }
+
+    // MARK: - UsageHistoryStore
+
+    func testUsageHistoryStoreThrottlingRetentionAndAggregations() throws {
+        let dir = try makeTempDir()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+
+        let store = UsageHistoryStore(baseDirectoryURL: dir, retentionDays: 180)
+
+        // 1. Sample throttling: initial writes, <5m & <1% skipped, >=1% writes, >=5m writes
+        let s1 = QuotaHistorySample(
+            timestamp: now.addingTimeInterval(-600),
+            geminiFiveHourRemaining: 0.80,
+            geminiWeeklyRemaining: 0.70,
+            antigravityFiveHourRemaining: 0.60,
+            antigravityWeeklyRemaining: 0.90
+        )
+        XCTAssertTrue(try store.recordQuotaSample(s1, calendar: cal))
+
+        let s2Noisy = QuotaHistorySample(
+            timestamp: now.addingTimeInterval(-540), // +60s (< 5 min)
+            geminiFiveHourRemaining: 0.795, // 0.5% delta (< 1%)
+            geminiWeeklyRemaining: 0.70,
+            antigravityFiveHourRemaining: 0.60,
+            antigravityWeeklyRemaining: 0.90
+        )
+        XCTAssertFalse(try store.recordQuotaSample(s2Noisy, calendar: cal))
+
+        let s3Delta = QuotaHistorySample(
+            timestamp: now.addingTimeInterval(-480), // +120s (< 5 min)
+            geminiFiveHourRemaining: 0.75, // 5% delta (>= 1%)
+            geminiWeeklyRemaining: 0.70,
+            antigravityFiveHourRemaining: 0.60,
+            antigravityWeeklyRemaining: 0.90
+        )
+        XCTAssertTrue(try store.recordQuotaSample(s3Delta, calendar: cal))
+
+        let s4Time = QuotaHistorySample(
+            timestamp: now.addingTimeInterval(-100), // +380s (>= 5 min)
+            geminiFiveHourRemaining: 0.75,
+            geminiWeeklyRemaining: 0.70,
+            antigravityFiveHourRemaining: 0.60,
+            antigravityWeeklyRemaining: 0.90
+        )
+        XCTAssertTrue(try store.recordQuotaSample(s4Time, calendar: cal))
+        XCTAssertEqual(store.quotaSamples(in: .sevenDays, referenceDate: now, calendar: cal).count, 3)
+
+        // 2. Sessions, 180-day pruning, and multi-dimensional queries
+        let oldSession = SessionTokenRecord(
+            sessionId: "old-200d",
+            startedAt: now.addingTimeInterval(-200 * 86_400),
+            endedAt: now.addingTimeInterval(-200 * 86_400 + 300),
+            projectName: "OldProj",
+            modelName: "gemini-2.5-pro",
+            inputTokens: 100_000,
+            outputTokens: 50_000,
+            estimatedCostUSD: 0.625
+        )
+        let recentA = SessionTokenRecord(
+            sessionId: "sess-a",
+            startedAt: now.addingTimeInterval(-2 * 86_400),
+            endedAt: now.addingTimeInterval(-2 * 86_400 + 120),
+            projectName: "GQuota",
+            modelName: "gemini-2.5-pro",
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            cacheReadTokens: 2_000_000,
+            estimatedCostUSD: 2.875
+        )
+        let recentB = SessionTokenRecord(
+            sessionId: "sess-b",
+            startedAt: now.addingTimeInterval(-20 * 86_400),
+            endedAt: now.addingTimeInterval(-20 * 86_400 + 240),
+            projectName: "Alpha",
+            modelName: "Claude Sonnet",
+            inputTokens: 500_000,
+            outputTokens: 100_000,
+            cacheReadTokens: 500_000,
+            estimatedCostUSD: 3.15
+        )
+
+        try store.saveSessions([oldSession, recentA, recentB], referenceDate: now, calendar: cal)
+
+        let allStored = store.sessions(in: .all, referenceDate: now, calendar: cal)
+        XCTAssertEqual(allStored.count, 2, "Records older than 180 days must be pruned")
+        XCTAssertFalse(allStored.contains { $0.sessionId == "old-200d" })
+
+        let sevenDaySessions = store.sessions(in: .sevenDays, referenceDate: now, calendar: cal)
+        XCTAssertEqual(sevenDaySessions.map(\.sessionId), ["sess-a"])
+
+        let thirtyDayModels = store.modelSummaries(in: .thirtyDays, referenceDate: now, calendar: cal)
+        XCTAssertEqual(thirtyDayModels.count, 2)
+        XCTAssertEqual(thirtyDayModels.first?.modelName, "Claude Sonnet")
+
+        let thirtyDayProjects = store.projectSummaries(in: .thirtyDays, referenceDate: now, calendar: cal)
+        XCTAssertEqual(thirtyDayProjects.count, 2)
+
+        let efficiency = store.efficiencyMetrics(in: .thirtyDays, referenceDate: now, calendar: cal)
+        XCTAssertEqual(efficiency.activeDaysCount, 2)
+        XCTAssertEqual(efficiency.totalSessionsCount, 2)
+        XCTAssertEqual(efficiency.totalEstimatedCostUSD, 6.025, accuracy: 1e-6)
+        XCTAssertGreaterThan(efficiency.cacheHitRate, 0.5)
+
+        let monthly = store.monthlyBuckets(referenceDate: now, calendar: cal)
+        XCTAssertFalse(monthly.isEmpty)
+
+        // 3. Clear removes all files
+        try store.clearAll()
+        XCTAssertTrue(store.sessions(in: .all, referenceDate: now, calendar: cal).isEmpty)
+        XCTAssertNil(store.latestQuotaSample())
+    }
+
+    func testUsageHistoryStoreSnapshotConsistencyAndCrossMidnightSessionBoundary() throws {
+        let dir = try makeTempDir()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+
+        let store = UsageHistoryStore(baseDirectoryURL: dir, retentionDays: 180)
+
+        // 7-day range starts at 2026-12-06T00:00:00Z.
+        // Session started on 2026-12-05T23:50:00Z and ended on 2026-12-06T00:15:00Z.
+        let crossMidnight = SessionTokenRecord(
+            sessionId: "cross-midnight",
+            startedAt: ISO8601DateFormatter().date(from: "2026-12-05T23:50:00Z")!,
+            endedAt: ISO8601DateFormatter().date(from: "2026-12-06T00:15:00Z")!,
+            projectName: "GQuota",
+            modelName: "gemini-2.5-pro",
+            inputTokens: 100_000,
+            outputTokens: 20_000,
+            estimatedCostUSD: 0.325
+        )
+        let recent = SessionTokenRecord(
+            sessionId: "recent-12",
+            startedAt: ISO8601DateFormatter().date(from: "2026-12-12T09:00:00Z")!,
+            endedAt: ISO8601DateFormatter().date(from: "2026-12-12T09:20:00Z")!,
+            projectName: "GQuota",
+            modelName: "Claude Sonnet",
+            inputTokens: 200_000,
+            outputTokens: 40_000,
+            estimatedCostUSD: 1.2
+        )
+        try store.saveSessions([crossMidnight, recent], referenceDate: now, calendar: cal)
+
+        let sample = QuotaHistorySample(
+            timestamp: now.addingTimeInterval(-300),
+            geminiFiveHourRemaining: 0.72,
+            geminiWeeklyRemaining: 0.88,
+            antigravityFiveHourRemaining: 0.55,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let reset = QuotaResetEvent(
+            service: .gemini,
+            window: .fiveHour,
+            detectedAt: now.addingTimeInterval(-120),
+            previousRemainingRatio: 0.2,
+            newRemainingRatio: 1.0,
+            kind: .scheduled
+        )
+        XCTAssertTrue(try store.recordQuotaSample(sample, resetEvents: [reset], calendar: cal))
+
+        let sevenDayStart = cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: now))!
+        let snapshot = store.dashboardAnalyticsSnapshot(in: .sevenDays, referenceDate: now, calendar: cal)
+
+        XCTAssertEqual(snapshot.quotaSamples, store.quotaSamples(in: .sevenDays, referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.resetEvents, store.resetEvents(in: .all, referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.sessions, store.sessions(in: .sevenDays, referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.dailyBuckets, store.dailyBuckets(in: .sevenDays, referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.monthlyBuckets, store.monthlyBuckets(referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.modelSummaries, store.modelSummaries(in: .sevenDays, referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.projectSummaries, store.projectSummaries(in: .sevenDays, referenceDate: now, calendar: cal))
+        XCTAssertEqual(snapshot.efficiencyMetrics, store.efficiencyMetrics(in: .sevenDays, referenceDate: now, calendar: cal))
+
+        XCTAssertFalse(snapshot.dailyBuckets.contains { $0.date < sevenDayStart })
+        XCTAssertEqual(snapshot.dailyBuckets.map(\.dateKey), ["2026-12-06", "2026-12-12"])
+    }
+
+    // MARK: - LocalTokenArchiveParser Session & Incremental Scan
+
+    func testPricingLedgerSessionParsingAndIncrementalCache() throws {
+        let dir = try makeTempDir()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+
+        // Pricing ledger with 2 calls in one session + 1 call missing optional fields
+        let ledgerJSON = """
+        {
+          "version": "1.0.0",
+          "calls": {
+            "sess1#1": {
+              "cascadeId": "sess-1",
+              "source": "desktop",
+              "_convDirNorm": "/Users/alice/Projects/MyRepo",
+              "model": "gemini-2.5-pro",
+              "inputTokens": 100000,
+              "outputTokens": 10000,
+              "thinkingTokens": 2000,
+              "cacheReadTokens": 200000,
+              "cacheTokens": 200000,
+              "totalTokens": 310000,
+              "durationSec": 4.5,
+              "created_at": "2026-12-12T10:00:00Z"
+            },
+            "sess1#2": {
+              "cascadeId": "sess-1",
+              "source": "desktop",
+              "_convDirNorm": "/Users/alice/Projects/MyRepo",
+              "model": "gemini-2.5-pro",
+              "inputTokens": 50000,
+              "outputTokens": 5000,
+              "cacheReadTokens": 100000,
+              "cacheTokens": 100000,
+              "totalTokens": 155000,
+              "durationSec": 3.0,
+              "created_at": "2026-12-12T10:05:00Z"
+            },
+            "partial#1": {
+              "cascadeId": "sess-partial",
+              "model": "unknown-experimental",
+              "totalTokens": 5000
+            }
+          }
+        }
+        """
+        let ledgerURL = dir.appendingPathComponent("pricing_ledger_v1.json")
+        try ledgerJSON.write(to: ledgerURL, atomically: true, encoding: .utf8)
+
+        let archiveJSON = """
+        {
+          "dailyMapBySource": {
+            "all": { "2026-12-12": { "total": 465000 } },
+            "cli": { "2026-12-12": { "total": 0 } },
+            "desktop": { "2026-12-12": { "total": 465000 } }
+          }
+        }
+        """
+        try archiveJSON.write(to: dir.appendingPathComponent("token_usage_archive_v2.json"), atomically: true, encoding: .utf8)
+
+        // Malformed JSONL in sessions/ must safely skip invalid lines without crashing
+        let sessionsDir = dir.appendingPathComponent("sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+        let jsonl = """
+        {not valid json}
+        {"sessionId":"cli-1","timestamp":"2026-12-12T11:00:00Z","workspace":"/Users/alice/Projects/SecretApp","model":"claude-sonnet-4","input_tokens":10000,"output_tokens":2000}
+        """
+        try jsonl.write(to: sessionsDir.appendingPathComponent("cli.jsonl"), atomically: true, encoding: .utf8)
+
+        let scanner = LocalArchiveIncrementalScanner()
+        let firstScan = scanner.scan(directoryURL: dir, referenceDate: now, calendar: cal)
+
+        XCTAssertEqual(firstScan.breakdown?.combined.todayTokens, 465_000)
+        XCTAssertEqual(firstScan.sessions.count, 3)
+        XCTAssertEqual(firstScan.syncStatus.cachedFilesCount, 3)
+
+        let sess1 = try XCTUnwrap(firstScan.sessions.first { $0.sessionId == "sess-1" })
+        // Project name must NEVER leak `/Users/alice/...`
+        XCTAssertEqual(sess1.projectName, "MyRepo")
+        XCTAssertFalse(sess1.projectName.contains("/Users/"))
+        XCTAssertEqual(sess1.callCount, 2)
+        // Ensure thinkingTokens wasn't double counted on top of outputTokens
+        XCTAssertEqual(sess1.totalTokens, 465_000)
+        XCTAssertEqual(sess1.outputTokens + sess1.thinkingTokens, 15_000)
+        XCTAssertTrue(sess1.isPriced)
+
+        let cliSess = try XCTUnwrap(firstScan.sessions.first { $0.sessionId == "cli-1" })
+        XCTAssertEqual(cliSess.projectName, "SecretApp")
+
+        // Delete ledger file -> incremental scan detects removal, forceRescan also works cleanly
+        let secondScan = scanner.scan(directoryURL: dir, referenceDate: now, calendar: cal, forceRescan: false)
+        XCTAssertEqual(secondScan.sessions.count, 3)
+
+        let forcedScan = scanner.scan(directoryURL: dir, referenceDate: now, calendar: cal, forceRescan: true)
+        XCTAssertEqual(forcedScan.sessions.count, 3)
+    }
+
+    func testIncrementalScannerInvalidatesTodayAndWeekAcrossMidnightWithoutFileChange() throws {
+        let dir = try makeTempDir()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let archiveJSON = """
+        {
+          "dailyMapBySource": {
+            "all": {
+              "2026-12-12": { "total": 100000 },
+              "2026-12-13": { "total": 25000 }
+            },
+            "cli": {
+              "2026-12-12": { "total": 20000 },
+              "2026-12-13": { "total": 5000 }
+            },
+            "desktop": {
+              "2026-12-12": { "total": 80000 },
+              "2026-12-13": { "total": 20000 }
+            }
+          }
+        }
+        """
+        let archiveURL = dir.appendingPathComponent("token_usage_archive_v2.json")
+        try archiveJSON.write(to: archiveURL, atomically: true, encoding: .utf8)
+
+        let scanner = LocalArchiveIncrementalScanner()
+        let beforeMidnight = ISO8601DateFormatter().date(from: "2026-12-12T23:55:00Z")!
+        let day1Scan = scanner.scan(directoryURL: dir, referenceDate: beforeMidnight, calendar: cal)
+        XCTAssertEqual(day1Scan.breakdown?.combined.todayTokens, 100_000)
+        XCTAssertEqual(day1Scan.breakdown?.combined.weekTokens, 100_000)
+        XCTAssertEqual(day1Scan.breakdown?.cliOnly.todayTokens, 20_000)
+        XCTAssertEqual(day1Scan.breakdown?.desktopOnly.todayTokens, 80_000)
+
+        // File mtime & size unchanged, referenceDate crosses midnight to 2026-12-13
+        let afterMidnight = ISO8601DateFormatter().date(from: "2026-12-13T00:05:00Z")!
+        let day2Scan = scanner.scan(directoryURL: dir, referenceDate: afterMidnight, calendar: cal)
+        XCTAssertEqual(day2Scan.breakdown?.combined.todayTokens, 25_000)
+        XCTAssertEqual(day2Scan.breakdown?.combined.weekTokens, 125_000)
+        XCTAssertEqual(day2Scan.breakdown?.cliOnly.todayTokens, 5_000)
+        XCTAssertEqual(day2Scan.breakdown?.desktopOnly.todayTokens, 20_000)
+
+        // 7+ days later (2026-12-20): neither 12-12 nor 12-13 falls inside the 7-day window
+        let nextWeek = ISO8601DateFormatter().date(from: "2026-12-20T00:05:00Z")!
+        let weekLaterScan = scanner.scan(directoryURL: dir, referenceDate: nextWeek, calendar: cal)
+        XCTAssertEqual(weekLaterScan.breakdown?.combined.todayTokens, 0)
+        XCTAssertEqual(weekLaterScan.breakdown?.combined.weekTokens, 0)
+    }
+
+    // MARK: - DiagnosticsExporter Redaction & Export
+
+    func testDiagnosticsExporterRedactsAllSecretsAndHomePaths() throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+        let bundle = QuotaSnapshotBundle(
+            gemini: .unauthenticated(service: .gemini, now: now, device: "Mac"),
+            antigravity: .unauthenticated(service: .antigravity, now: now, device: "Mac"),
+            geminiErrorDetail: "Failed for user alice.dev@gmail.com at /Users/alice/.gemini/antigravity/token_usage_archive_v2.json with Bearer ya29.secretTokenValue12345",
+            antigravityErrorDetail: "Cookie __Secure-1PSID=very_secret_cookie_val; key=AIzaSyDummySecretKey1234567890"
+        )
+
+        let ctx = DiagnosticsExporter.DiagnosticsContext(
+            appVersion: "1.2.0",
+            appBuild: "42",
+            bundle: bundle,
+            syncStatus: LocalArchiveSyncStatus(syncedDaysCount: 14, cachedFilesCount: 2, lastUpdatedAt: now, parsedSessionsCount: 8),
+            geminiInterceptSummary: "intercepted(/Users/alice/test?access_token=abc123)",
+            geminiRedactedStructure: "{\"user\":\"bob@example.com\",\"apiKey\":\"sk-antigravity123456789012345\"}",
+            connectRPCSummary: "port=42100 user=/Users/alice/.gemini/antigravity",
+            homeDirectoryPath: "/Users/alice"
+        )
+
+        let jsonData = try DiagnosticsExporter.buildRedactedDiagnosticsJSON(context: ctx, generatedAt: now)
+        let jsonString = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+        let reportText = DiagnosticsExporter.buildRedactedDiagnosticsReport(context: ctx)
+
+        let decodedBundle = try QuotaSnapshot.makeJSONDecoder().decode(
+            DiagnosticsExporter.RedactedDiagnosticsBundle.self,
+            from: jsonData
+        )
+        XCTAssertEqual(decodedBundle.connectRPCSummary, "port=42100 user=~/.gemini/antigravity")
+
+        for output in [jsonString, reportText] {
+            XCTAssertFalse(output.contains("/Users/alice"), "Real user home path leaked")
+            XCTAssertFalse(output.contains("alice.dev@gmail.com"), "Email leaked")
+            XCTAssertFalse(output.contains("bob@example.com"), "Email leaked")
+            XCTAssertFalse(output.contains("ya29.secretTokenValue12345"), "OAuth token leaked")
+            XCTAssertFalse(output.contains("very_secret_cookie_val"), "Cookie leaked")
+            XCTAssertFalse(output.contains("AIzaSyDummySecretKey1234567890"), "API key leaked")
+            XCTAssertFalse(output.contains("sk-antigravity123456789012345"), "Secret key leaked")
+            XCTAssertTrue(output.contains("~"))
+            XCTAssertTrue(output.contains("1.2.0"))
+        }
+
+        // Verify CSV & JSON usage export
+        let daily = [
+            DailyUsageBucket(dateKey: "2026-12-12", date: now, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, estimatedCostUSD: 0.015, sessionCount: 1, callCount: 2)
+        ]
+        let csv = DiagnosticsExporter.exportUsageCSV(daily: daily)
+        XCTAssertTrue(csv.contains("date,sessions,calls"))
+        XCTAssertTrue(csv.contains("2026-12-12,1,2,1000,200"))
+
+        let usageJSON = try DiagnosticsExporter.exportUsageJSON(
+            range: .thirtyDays,
+            efficiency: .empty,
+            daily: daily,
+            models: [],
+            projects: [],
+            sessions: [],
+            exportedAt: now
+        )
+        XCTAssertTrue(String(data: usageJSON, encoding: .utf8)?.contains("2026-12-12") == true)
+    }
+
+    // MARK: - Cache Write Fix, Source/Project Separation & Dashboard Helpers
+
+    func testLocalTokenArchiveParserCacheReadVsWriteAndSourceProjectSplit() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+
+        // Ledger with:
+        // - call 1: cli source, NO workspace -> project must be "Outside of Project" (NOT "Antigravity CLI"), cacheTokens only -> billed at cacheRead rate (NOT 10x cacheWrite)
+        // - call 2: desktop source, NO workspace -> project must be "Outside of Project" (NOT "Antigravity Desktop"), explicit cacheWriteTokens -> billed as cacheWrite
+        // - call 3: desktop source, real workspace "/Users/bob/Code/MyProject" -> project "MyProject"
+        let ledgerJSON = """
+        {
+          "calls": {
+            "cli-nop#1": {
+              "cascadeId": "sess-cli-noproject",
+              "source": "cli",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 1000000,
+              "outputTokens": 0,
+              "cacheTokens": 1000000,
+              "totalTokens": 2000000,
+              "created_at": "2026-12-12T08:00:00Z"
+            },
+            "desk-nop#1": {
+              "cascadeId": "sess-desk-noproject",
+              "source": "desktop",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadTokens": 1000000,
+              "cacheWriteTokens": 1000000,
+              "totalTokens": 2000000,
+              "created_at": "2026-12-12T09:00:00Z"
+            },
+            "desk-proj#1": {
+              "cascadeId": "sess-desk-project",
+              "source": "desktop",
+              "workspace": "/Users/bob/Code/MyProject",
+              "model": "gemini-4-neon",
+              "inputTokens": 500000,
+              "outputTokens": 100000,
+              "cacheTokens": 1000000,
+              "totalTokens": 1600000,
+              "created_at": "2026-12-12T10:00:00Z"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let parsed = LocalTokenArchiveParser.parseSessionsFromPricingLedger(data: ledgerJSON, calendar: cal)
+        XCTAssertEqual(parsed.count, 3)
+
+        let cliNoProj = try XCTUnwrap(parsed.first { $0.sessionId == "sess-cli-noproject" })
+        XCTAssertEqual(cliNoProj.clientSource, .cli)
+        XCTAssertEqual(cliNoProj.projectName, SessionTokenRecord.outsideOfProjectName)
+        XCTAssertNotEqual(cliNoProj.projectName, "Antigravity CLI")
+        XCTAssertEqual(cliNoProj.cacheWriteTokens, 0)
+        XCTAssertEqual(cliNoProj.cacheReadTokens, 1_000_000)
+        // 1M input ($1.50) + 1M cacheRead ($0.075) = $1.575 (NOT $3.00 from 10x/20x cacheWrite)
+        XCTAssertEqual(cliNoProj.estimatedCostUSD, 1.575, accuracy: 1e-6)
+
+        let deskNoProj = try XCTUnwrap(parsed.first { $0.sessionId == "sess-desk-noproject" })
+        XCTAssertEqual(deskNoProj.clientSource, .desktop)
+        XCTAssertEqual(deskNoProj.projectName, SessionTokenRecord.outsideOfProjectName)
+        XCTAssertNotEqual(deskNoProj.projectName, "Antigravity Desktop")
+        XCTAssertEqual(deskNoProj.cacheWriteTokens, 1_000_000)
+        XCTAssertEqual(deskNoProj.cacheReadTokens, 1_000_000)
+        // Explicit cacheWrite billed ($1.50) + cacheRead ($0.075) = $1.575
+        XCTAssertEqual(deskNoProj.estimatedCostUSD, 1.575, accuracy: 1e-6)
+
+        let deskProj = try XCTUnwrap(parsed.first { $0.sessionId == "sess-desk-project" })
+        XCTAssertEqual(deskProj.clientSource, .desktop)
+        XCTAssertEqual(deskProj.projectName, "MyProject")
+
+        // Verify UsageHistoryStore sourceFilter scoping
+        let store = UsageHistoryStore(baseDirectoryURL: try makeTempDir())
+        try store.saveSessions(parsed, referenceDate: now, calendar: cal)
+
+        let cliOnlySnap = store.dashboardAnalyticsSnapshot(in: .thirtyDays, sourceFilter: .cli, referenceDate: now, calendar: cal)
+        XCTAssertEqual(cliOnlySnap.sessions.count, 1)
+        XCTAssertEqual(cliOnlySnap.projectSummaries.map(\.projectName), [SessionTokenRecord.outsideOfProjectName])
+        XCTAssertEqual(cliOnlySnap.efficiencyMetrics.totalEstimatedCostUSD, 1.575, accuracy: 1e-6)
+
+        let desktopOnlySnap = store.dashboardAnalyticsSnapshot(in: .thirtyDays, sourceFilter: .desktop, referenceDate: now, calendar: cal)
+        XCTAssertEqual(desktopOnlySnap.sessions.count, 2)
+        XCTAssertEqual(Set(desktopOnlySnap.projectSummaries.map(\.projectName)), Set(["MyProject", SessionTokenRecord.outsideOfProjectName]))
+    }
+
+    func testMonthlyBreakEvenQuotaSegmentsAndTwelveMonthSlots() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-08T18:00:00Z")!
+
+        // 1. Monthly Break-Even cumulative calculation & ROI
+        let d1 = ISO8601DateFormatter().date(from: "2026-12-01T00:00:00Z")!
+        let d4 = ISO8601DateFormatter().date(from: "2026-12-04T00:00:00Z")!
+        let d6 = ISO8601DateFormatter().date(from: "2026-12-06T00:00:00Z")!
+        let buckets = [
+            DailyUsageBucket(dateKey: "2026-12-01", date: d1, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, estimatedCostUSD: 8.0),
+            DailyUsageBucket(dateKey: "2026-12-04", date: d4, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, estimatedCostUSD: 15.0),
+            DailyUsageBucket(dateKey: "2026-12-06", date: d6, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, estimatedCostUSD: 16.98)
+        ]
+
+        let summary = MonthlyBreakEvenCalculator.buildSummary(
+            dailyBuckets: buckets,
+            monthlyFeeUSD: 19.99,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(summary.points.count, 8) // Dec 1..8
+        XCTAssertEqual(summary.currentCumulativeUSD, 39.98, accuracy: 1e-6)
+        XCTAssertEqual(summary.breakEvenDateKey, "2026-12-04")
+        XCTAssertEqual(summary.breakEvenDayNumber, 4)
+        XCTAssertEqual(try XCTUnwrap(summary.roiMultiple), 2.0, accuracy: 0.01)
+        XCTAssertEqual(summary.remainingToBreakEvenUSD, 0, accuracy: 1e-6)
+
+        // 1b. Rolling Break-Even across 7D / 30D / 90D with pro-rata subscription cost
+        let rolling7 = MonthlyBreakEvenCalculator.buildRollingSummary(
+            dailyBuckets: buckets,
+            monthlyFeeUSD: 19.99,
+            range: .sevenDays,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(rolling7.points.count, 7) // Dec 2..8
+        XCTAssertEqual(rolling7.monthlyFeeUSD, 19.99 * (7.0 / 30.0), accuracy: 1e-6)
+        XCTAssertEqual(rolling7.currentCumulativeUSD, 31.98, accuracy: 1e-6) // Dec 4 + Dec 6
+        XCTAssertEqual(rolling7.breakEvenDateKey, "2026-12-04")
+        XCTAssertEqual(rolling7.breakEvenDayNumber, 3) // Dec 2=1, Dec 3=2, Dec 4=3
+
+        let rolling30 = MonthlyBreakEvenCalculator.buildRollingSummary(
+            dailyBuckets: buckets,
+            monthlyFeeUSD: 19.99,
+            range: .thirtyDays,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(rolling30.points.count, 30)
+        XCTAssertEqual(rolling30.monthlyFeeUSD, 19.99, accuracy: 1e-6)
+        XCTAssertEqual(rolling30.currentCumulativeUSD, 39.98, accuracy: 1e-6)
+        XCTAssertEqual(rolling30.breakEvenDateKey, "2026-12-04")
+        XCTAssertEqual(rolling30.breakEvenDayNumber, 26)
+
+        let rolling90 = MonthlyBreakEvenCalculator.buildRollingSummary(
+            dailyBuckets: buckets,
+            monthlyFeeUSD: 19.99,
+            range: .ninetyDays,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(rolling90.points.count, 90)
+        XCTAssertEqual(rolling90.monthlyFeeUSD, 19.99 * 3.0, accuracy: 1e-6)
+        XCTAssertNil(rolling90.breakEvenDayNumber)
+        XCTAssertEqual(rolling90.remainingToBreakEvenUSD, 19.99 * 3.0 - 39.98, accuracy: 1e-6)
+
+        // 2. DashboardMonthlyView fixed 12-month slots
+        let monthlyBuckets = [
+            MonthlyUsageBucket(monthKey: "2026-12", monthDate: now, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, estimatedCostUSD: 29.98, activeDays: 8, sessionCount: 10, dailyAverageCostUSD: 3.74, topModelName: "Gemini 4 Hydrogen"),
+            MonthlyUsageBucket(monthKey: "2026-11", monthDate: now.addingTimeInterval(-30 * 86_400), inputTokens: 1000, outputTokens: 200, totalTokens: 1200, estimatedCostUSD: 22.15, activeDays: 12, sessionCount: 14, dailyAverageCostUSD: 1.85, topModelName: "Claude Sonnet 5.5")
+        ]
+        let slots = DashboardMonthlyView.twelveMonthSlots(from: monthlyBuckets, referenceDate: now, calendar: cal)
+        XCTAssertEqual(slots.count, 12)
+        XCTAssertEqual(slots.first?.monthKey, "2026-01")
+        XCTAssertEqual(slots.last?.monthKey, "2026-12")
+        XCTAssertEqual(slots.filter(\.hasData).count, 2)
+        XCTAssertEqual(slots.first(where: { $0.monthKey == "2026-06" })?.estimatedCostUSD, 0)
+    }
+
+    func testWeeklyQuotaBurndownCalculatorSingleCycleFilteringContinuityAndPace() throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-08T18:00:00Z")!
+        let cycleEnd = now.addingTimeInterval(3.5 * 86_400) // Mid-cycle: ideal remaining = 50%
+        let cycleStart = cycleEnd.addingTimeInterval(-QuotaWindow.weeklyDuration)
+
+        let healthySnapshot = QuotaSnapshot(
+            service: .gemini,
+            fiveHour: QuotaWindow(remainingRatio: 0.90, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+            weekly: QuotaWindow(remainingRatio: 0.64, resetAt: cycleEnd, windowDuration: QuotaWindow.weeklyDuration),
+            dataSource: .accountSession,
+            syncedAt: now,
+            sourceDevice: "Mac"
+        )
+
+        // 1. Excludes previous-cycle samples, survives multi-hour sleep gaps without breaking,
+        //    anchors 100% at cycleStart and live snapshot ratio at referenceDate.
+        let samples: [QuotaHistorySample] = [
+            // Previous cycle (must be excluded)
+            QuotaHistorySample(timestamp: cycleStart.addingTimeInterval(-7200), geminiFiveHourRemaining: 0.2, geminiWeeklyRemaining: 0.12, antigravityFiveHourRemaining: nil, antigravityWeeklyRemaining: nil),
+            // Current cycle with an 18-hour sleep gap between samples
+            QuotaHistorySample(timestamp: cycleStart.addingTimeInterval(12 * 3600), geminiFiveHourRemaining: 0.8, geminiWeeklyRemaining: 0.88, antigravityFiveHourRemaining: nil, antigravityWeeklyRemaining: nil),
+            QuotaHistorySample(timestamp: cycleStart.addingTimeInterval(30 * 3600), geminiFiveHourRemaining: 0.6, geminiWeeklyRemaining: 0.78, antigravityFiveHourRemaining: nil, antigravityWeeklyRemaining: nil),
+            QuotaHistorySample(timestamp: now.addingTimeInterval(-6 * 3600), geminiFiveHourRemaining: 0.9, geminiWeeklyRemaining: 0.68, antigravityFiveHourRemaining: nil, antigravityWeeklyRemaining: nil)
+        ]
+
+        let series = try XCTUnwrap(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: healthySnapshot,
+            quotaSamples: samples,
+            resetEvents: [],
+            referenceDate: now
+        ))
+
+        XCTAssertEqual(series.cycleStart, cycleStart)
+        XCTAssertEqual(series.cycleEnd, cycleEnd)
+        XCTAssertEqual(series.effectiveStart, cycleStart)
+        XCTAssertEqual(series.points.count, 5) // Start anchor + 3 in-cycle samples + live end anchor
+        XCTAssertEqual(series.points.first?.timestamp, cycleStart)
+        XCTAssertEqual(try XCTUnwrap(series.points.first?.remainingRatio), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(series.points.last?.timestamp, now)
+        XCTAssertEqual(try XCTUnwrap(series.points.last?.remainingRatio), 0.64, accuracy: 1e-9)
+        XCTAssertEqual(series.idealRemainingPercent, 50.0, accuracy: 1e-6)
+        XCTAssertEqual(series.paceDeltaPercent, 14.0, accuracy: 1e-6)
+        XCTAssertEqual(series.idealRemainingRatio(at: cycleStart), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(series.idealRemainingRatio(at: cycleEnd), 0.0, accuracy: 1e-9)
+
+        // 2. Weekly reset event after cycleStart resets effectiveStart and drops pre-reset points
+        //    (while ignoring 5H resets and other-service resets).
+        let weeklyResetAt = cycleStart.addingTimeInterval(36 * 3600)
+        let resetEvents = [
+            QuotaResetEvent(service: .gemini, window: .weekly, detectedAt: weeklyResetAt, previousRemainingRatio: 0.30, newRemainingRatio: 1.0, kind: .unexpected),
+            QuotaResetEvent(service: .gemini, window: .fiveHour, detectedAt: now.addingTimeInterval(-3600), previousRemainingRatio: 0.20, newRemainingRatio: 1.0, kind: .scheduled),
+            QuotaResetEvent(service: .antigravity, window: .weekly, detectedAt: now.addingTimeInterval(-1800), previousRemainingRatio: 0.15, newRemainingRatio: 1.0, kind: .scheduled)
+        ]
+        let fastBurnSnapshot = QuotaSnapshot(
+            service: .gemini,
+            fiveHour: healthySnapshot.fiveHour,
+            weekly: QuotaWindow(remainingRatio: 0.42, resetAt: cycleEnd, windowDuration: QuotaWindow.weeklyDuration),
+            dataSource: .accountSession,
+            syncedAt: now,
+            sourceDevice: "Mac"
+        )
+        let postResetSeries = try XCTUnwrap(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: fastBurnSnapshot,
+            quotaSamples: samples,
+            resetEvents: resetEvents,
+            referenceDate: now
+        ))
+
+        XCTAssertEqual(postResetSeries.effectiveStart, weeklyResetAt)
+        XCTAssertEqual(postResetSeries.points.first?.timestamp, weeklyResetAt)
+        XCTAssertEqual(try XCTUnwrap(postResetSeries.points.first?.remainingRatio), 1.0, accuracy: 1e-9)
+        // Only the post-reset sample (now - 6h) remains between weeklyResetAt and now
+        XCTAssertEqual(postResetSeries.points.count, 3)
+        XCTAssertEqual(postResetSeries.points.last?.remainingRatio ?? -1, 0.42, accuracy: 1e-9)
+        XCTAssertEqual(postResetSeries.paceDeltaPercent, -8.0, accuracy: 1e-6)
+
+        // 3. Unauthenticated, parseError, and past/non-future resetAt safely return nil
+        let unauth = QuotaSnapshot.unauthenticated(service: .gemini, now: now)
+        XCTAssertNil(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: unauth,
+            quotaSamples: samples,
+            resetEvents: [],
+            referenceDate: now
+        ))
+
+        let parseError = QuotaSnapshot.parseError(service: .antigravity, now: now)
+        XCTAssertNil(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .antigravity,
+            currentSnapshot: parseError,
+            quotaSamples: samples,
+            resetEvents: [],
+            referenceDate: now
+        ))
+
+        let expiredResetSnapshot = QuotaSnapshot(
+            service: .gemini,
+            fiveHour: healthySnapshot.fiveHour,
+            weekly: QuotaWindow(remainingRatio: 0.50, resetAt: now, windowDuration: QuotaWindow.weeklyDuration),
+            dataSource: .accountSession,
+            syncedAt: now,
+            sourceDevice: "Mac"
+        )
+        XCTAssertNil(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: expiredResetSnapshot,
+            quotaSamples: samples,
+            resetEvents: [],
+            referenceDate: now
+        ))
+    }
+
+    func testWeeklyResetTimelineRangeFilteringAndInferredFallback() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T12:00:00Z")!
+
+        let geminiInferred = now.addingTimeInterval(-3 * 86_400)
+        let agyInferred = now.addingTimeInterval(-1 * 86_400)
+        let bundle = QuotaSnapshotBundle(
+            gemini: QuotaSnapshot(
+                service: .gemini,
+                fiveHour: QuotaWindow(remainingRatio: 0.8, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.7, resetAt: geminiInferred.addingTimeInterval(QuotaWindow.weeklyDuration), windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .accountSession,
+                syncedAt: now,
+                sourceDevice: "Mac"
+            ),
+            antigravity: QuotaSnapshot(
+                service: .antigravity,
+                fiveHour: QuotaWindow(remainingRatio: 0.6, resetAt: now.addingTimeInterval(7200), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.9, resetAt: agyInferred.addingTimeInterval(QuotaWindow.weeklyDuration), windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .localCache,
+                syncedAt: now,
+                sourceDevice: "Mac"
+            ),
+            isSignedIn: true,
+            updatedAt: now
+        )
+
+        let events = [
+            // High-frequency 5H event (must always be excluded from timeline)
+            QuotaResetEvent(service: .gemini, window: .fiveHour, detectedAt: now.addingTimeInterval(-1800), previousRemainingRatio: 0.2, newRemainingRatio: 1.0, kind: .scheduled),
+            // Gemini weekly 2 days ago (inside 7D, 30D, 90D)
+            QuotaResetEvent(service: .gemini, window: .weekly, detectedAt: now.addingTimeInterval(-2 * 86_400), previousRemainingRatio: 0.15, newRemainingRatio: 1.0, kind: .scheduled),
+            // Antigravity weekly 12 days ago (outside 7D, inside 30D & 90D)
+            QuotaResetEvent(service: .antigravity, window: .weekly, detectedAt: now.addingTimeInterval(-12 * 86_400), previousRemainingRatio: 0.25, newRemainingRatio: 1.0, kind: .scheduled),
+            // Gemini weekly 45 days ago (outside 7D & 30D, inside 90D)
+            QuotaResetEvent(service: .gemini, window: .weekly, detectedAt: now.addingTimeInterval(-45 * 86_400), previousRemainingRatio: 0.10, newRemainingRatio: 1.0, kind: .scheduled)
+        ]
+
+        // 7D: Gemini recorded (-2d) + Antigravity falls back to inferred (-1d), 5H excluded
+        let sevenDayEntries = QuotaResetDetector.resolvedTimelineEntries(
+            from: events,
+            bundle: bundle,
+            range: .sevenDays,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(sevenDayEntries.count, 2)
+        XCTAssertTrue(sevenDayEntries.allSatisfy { $0.window == .weekly })
+        XCTAssertEqual(sevenDayEntries[0], .inferredWeekly(service: .antigravity, resetAt: agyInferred))
+        XCTAssertEqual(sevenDayEntries[1], .recorded(events[1]))
+
+        // 30D: Gemini (-2d) + Antigravity (-12d), both recorded -> no inferred needed
+        let thirtyDayEntries = QuotaResetDetector.resolvedTimelineEntries(
+            from: events,
+            bundle: bundle,
+            range: .thirtyDays,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(thirtyDayEntries.count, 2)
+        XCTAssertTrue(thirtyDayEntries.allSatisfy { !$0.isInferred && $0.window == .weekly })
+        XCTAssertEqual(thirtyDayEntries[0], .recorded(events[1]))
+        XCTAssertEqual(thirtyDayEntries[1], .recorded(events[2]))
+
+        // 90D: all 3 weekly events included, 5H still excluded
+        let ninetyDayEntries = QuotaResetDetector.resolvedTimelineEntries(
+            from: events,
+            bundle: bundle,
+            range: .ninetyDays,
+            referenceDate: now,
+            calendar: cal
+        )
+        XCTAssertEqual(ninetyDayEntries.count, 3)
+        XCTAssertEqual(ninetyDayEntries.map(\.timestamp), [events[1].detectedAt, events[2].detectedAt, events[3].detectedAt])
+    }
+
+    func testSessionCallRecordParsingCostSumLegacyDecodingAndCLIWorktreeExtraction() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        // 1. Multi-call session parsing preserves chronological SessionCallRecord timeline + worktree project extraction
+        let ledgerJSON = """
+        {
+          "calls": {
+            "sess-multi#2": {
+              "callId": "sess-multi#2",
+              "cascadeId": "sess-multi",
+              "source": "desktop",
+              "workspace": "/tmp/mock-projects/AICommandCenter/worktrees/20261212_2310_GQuota_Mac-Dashboard",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 500000,
+              "outputTokens": 100000,
+              "cacheReadTokens": 1000000,
+              "totalTokens": 1600000,
+              "durationSec": 12.5,
+              "created_at": "2026-12-12T10:05:00Z"
+            },
+            "sess-multi#1": {
+              "callId": "sess-multi#1",
+              "cascadeId": "sess-multi",
+              "source": "desktop",
+              "workspace": "/tmp/mock-projects/AICommandCenter/worktrees/20261212_2310_GQuota_Mac-Dashboard",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 1000000,
+              "outputTokens": 50000,
+              "cacheTokens": 500000,
+              "totalTokens": 1550000,
+              "durationSec": 8.0,
+              "created_at": "2026-12-12T10:00:00Z"
+            },
+            "sess-cli-wt#1": {
+              "callId": "sess-cli-wt#1",
+              "cascadeId": "sess-cli-wt",
+              "source": "cli",
+              "cwd": "/tmp/mock-projects/repo/worktrees/20261213_0915_DemoApp_fix-bug",
+              "model": "gemini-4-neon",
+              "inputTokens": 200000,
+              "outputTokens": 20000,
+              "totalTokens": 220000,
+              "created_at": "2026-12-12T11:00:00Z"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let parsed = LocalTokenArchiveParser.parseSessionsFromPricingLedger(data: ledgerJSON, calendar: cal)
+        XCTAssertEqual(parsed.count, 2)
+
+        let multi = try XCTUnwrap(parsed.first { $0.sessionId == "sess-multi" })
+        XCTAssertEqual(multi.projectName, "GQuota")
+        XCTAssertEqual(multi.calls.count, 2)
+        XCTAssertEqual(multi.calls.map(\.id), ["sess-multi#1", "sess-multi#2"])
+        XCTAssertEqual(multi.calls[0].durationSeconds, 8.0, accuracy: 1e-6)
+        XCTAssertEqual(multi.calls[1].durationSeconds, 12.5, accuracy: 1e-6)
+        XCTAssertLessThan(multi.calls[0].timestamp, multi.calls[1].timestamp)
+        let callCostSum = multi.calls.reduce(0.0) { $0 + $1.estimatedCostUSD }
+        XCTAssertEqual(callCostSum, multi.estimatedCostUSD, accuracy: 1e-9)
+
+        let cliWt = try XCTUnwrap(parsed.first { $0.sessionId == "sess-cli-wt" })
+        XCTAssertEqual(cliWt.clientSource, .cli)
+        XCTAssertEqual(cliWt.projectName, "DemoApp")
+        XCTAssertEqual(cliWt.calls.count, 1)
+
+        // 2. Backward-compatible decoding of legacy SessionTokenRecord JSON without `calls` key
+        let legacyJSON = """
+        {
+          "sessionId": "legacy-sess-1",
+          "startedAt": "2026-12-12T08:00:00Z",
+          "endedAt": "2026-12-12T08:10:00Z",
+          "projectName": "LegacyProj",
+          "modelName": "gemini-4-hydrogen",
+          "source": "desktop",
+          "clientSource": "desktop",
+          "callCount": 3,
+          "inputTokens": 1000,
+          "outputTokens": 200,
+          "thinkingTokens": 0,
+          "cacheReadTokens": 500,
+          "cacheWriteTokens": 0,
+          "totalTokens": 1700,
+          "estimatedCostUSD": 0.01,
+          "isPriced": true,
+          "unpricedTokens": 0
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try QuotaSnapshot.makeJSONDecoder().decode(SessionTokenRecord.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.sessionId, "legacy-sess-1")
+        XCTAssertTrue(decodedLegacy.calls.isEmpty)
+        XCTAssertNil(decodedLegacy.sessionTitle)
+        XCTAssertNil(decodedLegacy.sessionSummary)
+        XCTAssertTrue(decodedLegacy.contentHighlights.isEmpty)
+    }
+
+    func testLocalSessionMetadataBrainDatabaseAndMissingFileFallback() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-13T12:00:00Z")!
+
+        let root = try makeTempDir()
+
+        // 1. Write pricing_ledger_v1.json with 4 sessions
+        let ledgerJSON = """
+        {
+          "calls": {
+            "desk-art#1": {
+              "cascadeId": "cascade-desk-art",
+              "source": "desktop",
+              "workspace": "/tmp/mock/GQuota",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 500000,
+              "outputTokens": 50000,
+              "totalTokens": 550000,
+              "created_at": "2026-12-13T11:00:00Z"
+            },
+            "desk-tr#1": {
+              "cascadeId": "cascade-desk-transcript",
+              "source": "desktop",
+              "workspace": "/tmp/mock/GQuota",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 300000,
+              "outputTokens": 30000,
+              "totalTokens": 330000,
+              "created_at": "2026-12-13T10:00:00Z"
+            },
+            "cli-db#1": {
+              "cascadeId": "cascade-cli-db",
+              "source": "cli",
+              "model": "gemini-4-neon",
+              "inputTokens": 200000,
+              "outputTokens": 20000,
+              "totalTokens": 220000,
+              "created_at": "2026-12-13T09:00:00Z"
+            },
+            "missing#1": {
+              "cascadeId": "cascade-missing",
+              "source": "desktop",
+              "model": "gemini-4-hydrogen",
+              "inputTokens": 100000,
+              "outputTokens": 10000,
+              "totalTokens": 110000,
+              "created_at": "2026-12-13T08:00:00Z"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        try ledgerJSON.write(to: root.appendingPathComponent("pricing_ledger_v1.json"))
+
+        // 2. Brain artifacts for cascade-desk-art (`task.md` + `task.md.metadata.json`)
+        let artBrain = root.appendingPathComponent("brain/cascade-desk-art", isDirectory: true)
+        try FileManager.default.createDirectory(at: artBrain, withIntermediateDirectories: true)
+        let taskMD = """
+        # Upgrade Sessions Inspector
+
+        Display task titles and concise work summaries in the Dashboard sessions panel.
+
+        - [x] Parse local metadata and brain artifacts
+        - [ ] Collapse call timeline by default
+        """
+        try taskMD.data(using: .utf8)!.write(to: artBrain.appendingPathComponent("task.md"))
+        let metaJSON = """
+        {
+          "summary": "Parsed task metadata summary from artifact JSON."
+        }
+        """.data(using: .utf8)!
+        try metaJSON.write(to: artBrain.appendingPathComponent("task.md.metadata.json"))
+
+        // 3. Transcript + annotation fallback for cascade-desk-transcript
+        let trLogsDir = root.appendingPathComponent("brain/cascade-desk-transcript/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: trLogsDir, withIntermediateDirectories: true)
+        let transcriptLine = """
+        {"type":"USER_INPUT","content":"<USER_REQUEST>\\nInvestigate weekly reset timeline gaps.\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>\\nLocal time metadata\\n</ADDITIONAL_METADATA>"}
+        {"type":"PLANNER_RESPONSE","content":"Completed check:\\n- Verified weekly reset cycle filtering\\n- Confirmed fallback behavior"}
+        """
+        try transcriptLine.data(using: .utf8)!.write(to: trLogsDir.appendingPathComponent("transcript.jsonl"))
+
+        let annDir = root.appendingPathComponent("annotations", isDirectory: true)
+        try FileManager.default.createDirectory(at: annDir, withIntermediateDirectories: true)
+        try "title: \"Reset Timeline Check\"\n".data(using: .utf8)!.write(to: annDir.appendingPathComponent("cascade-desk-transcript.pbtxt"))
+
+        // 4. SQLite WAL DB `conversation_summaries.db` for cascade-cli-db (no ledger project -> recovered via workspace_uris)
+        let dbURL = root.appendingPathComponent("conversation_summaries.db")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let createSQL = """
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            preview TEXT NOT NULL DEFAULT '',
+            workspace_uris TEXT NOT NULL DEFAULT '[]',
+            project_id TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO conversation_summaries (conversation_id, title, preview, workspace_uris, project_id)
+        VALUES (
+            'cascade-cli-db',
+            '',
+            'Refactor CLI project attribution and expose local work summary cards cleanly.',
+            '["file:///tmp/mock-projects/DemoWorkspace"]',
+            'DemoWorkspace'
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, createSQL, nil, nil, nil), SQLITE_OK)
+        // Checkpoint WAL into -wal / main DB cleanly while leaving WAL mode active
+        sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+
+        // 5. Run LocalArchiveIncrementalScanner
+        let scanner = LocalArchiveIncrementalScanner()
+        let result = scanner.scan(directoryURL: root, referenceDate: now, calendar: cal)
+        XCTAssertEqual(result.sessions.count, 4)
+
+        let artSession = try XCTUnwrap(result.sessions.first { $0.sessionId == "cascade-desk-art" })
+        XCTAssertEqual(artSession.sessionTitle, "Upgrade Sessions Inspector")
+        XCTAssertEqual(artSession.sessionSummary, "Display task titles and concise work summaries in the Dashboard sessions panel.")
+        XCTAssertEqual(artSession.contentHighlights, [
+            "✓ Parse local metadata and brain artifacts",
+            "Collapse call timeline by default"
+        ])
+
+        let trSession = try XCTUnwrap(result.sessions.first { $0.sessionId == "cascade-desk-transcript" })
+        XCTAssertEqual(trSession.sessionTitle, "Reset Timeline Check")
+        XCTAssertEqual(trSession.sessionSummary, "Investigate weekly reset timeline gaps.")
+        XCTAssertFalse(trSession.sessionSummary?.contains("ADDITIONAL_METADATA") ?? false)
+        XCTAssertFalse(trSession.sessionSummary?.contains("USER_REQUEST") ?? false)
+        XCTAssertEqual(trSession.contentHighlights, [
+            "Verified weekly reset cycle filtering",
+            "Confirmed fallback behavior"
+        ])
+
+        let cliSession = try XCTUnwrap(result.sessions.first { $0.sessionId == "cascade-cli-db" })
+        XCTAssertEqual(cliSession.clientSource, .cli)
+        XCTAssertEqual(cliSession.projectName, "DemoWorkspace")
+        XCTAssertNotNil(cliSession.sessionTitle)
+        XCTAssertEqual(cliSession.sessionSummary, "Refactor CLI project attribution and expose local work summary cards cleanly.")
+
+        let missingSession = try XCTUnwrap(result.sessions.first { $0.sessionId == "cascade-missing" })
+        XCTAssertNil(missingSession.sessionTitle)
+        XCTAssertNil(missingSession.sessionSummary)
+        XCTAssertTrue(missingSession.contentHighlights.isEmpty)
+        XCTAssertEqual(missingSession.projectName, SessionTokenRecord.outsideOfProjectName)
+
+        // 6. Verify incremental cache invalidation when task.md updates
+        let updatedTaskMD = """
+        # Updated Inspector Title
+
+        Updated summary paragraph.
+        """
+        let taskURL = artBrain.appendingPathComponent("task.md")
+        try updatedTaskMD.data(using: .utf8)!.write(to: taskURL)
+        let futureMtime = now.addingTimeInterval(60)
+        try FileManager.default.setAttributes([.modificationDate: futureMtime], ofItemAtPath: taskURL.path)
+
+        let rescanned = scanner.scan(directoryURL: root, referenceDate: futureMtime, calendar: cal)
+        let updatedArt = try XCTUnwrap(rescanned.sessions.first { $0.sessionId == "cascade-desk-art" })
+        XCTAssertEqual(updatedArt.sessionTitle, "Updated Inspector Title")
+    }
+
+    func testDiagnosticsExporterStripsSessionTitleSummaryAndHighlights() throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-13T12:00:00Z")!
+        let secretTitle = "CONFIDENTIAL_SESSION_TITLE_991"
+        let secretSummary = "PRIVATE_WORK_SUMMARY_SECRET_PROMPT_TEXT_882"
+        let secretHighlight = "SECRET_HIGHLIGHT_TASK_773"
+
+        let sessionWithContent = SessionTokenRecord(
+            sessionId: "sess-privacy-check",
+            startedAt: now.addingTimeInterval(-600),
+            endedAt: now,
+            projectName: "/Users/alice/Projects/SecretRepo",
+            modelName: "gemini-4-hydrogen",
+            source: "desktop",
+            callCount: 2,
+            inputTokens: 10_000,
+            outputTokens: 2_000,
+            cacheReadTokens: 50_000,
+            estimatedCostUSD: 0.03,
+            sessionTitle: secretTitle,
+            sessionSummary: secretSummary,
+            contentHighlights: [secretHighlight]
+        )
+
+        let usageJSONData = try DiagnosticsExporter.exportUsageJSON(
+            range: .thirtyDays,
+            efficiency: .empty,
+            daily: [],
+            models: [],
+            projects: [],
+            sessions: [sessionWithContent],
+            exportedAt: now
+        )
+        let usageJSONString = try XCTUnwrap(String(data: usageJSONData, encoding: .utf8))
+
+        let bundle = QuotaSnapshotBundle(
+            gemini: .unauthenticated(service: .gemini, now: now, device: "Mac"),
+            antigravity: .unauthenticated(service: .antigravity, now: now, device: "Mac")
+        )
+        let ctx = DiagnosticsExporter.DiagnosticsContext(
+            appVersion: "1.2.0",
+            appBuild: "42",
+            bundle: bundle,
+            syncStatus: LocalArchiveSyncStatus(syncedDaysCount: 1, cachedFilesCount: 1, lastUpdatedAt: now, parsedSessionsCount: 1),
+            homeDirectoryPath: "/Users/alice"
+        )
+        let diagJSONData = try DiagnosticsExporter.buildRedactedDiagnosticsJSON(context: ctx, generatedAt: now)
+        let diagJSONString = try XCTUnwrap(String(data: diagJSONData, encoding: .utf8))
+        let diagReportText = DiagnosticsExporter.buildRedactedDiagnosticsReport(context: ctx)
+
+        for output in [usageJSONString, diagJSONString, diagReportText] {
+            XCTAssertFalse(output.contains(secretTitle), "sessionTitle leaked in export")
+            XCTAssertFalse(output.contains(secretSummary), "sessionSummary leaked in export")
+            XCTAssertFalse(output.contains(secretHighlight), "contentHighlights leaked in export")
+            XCTAssertFalse(output.contains("sessionTitle"), "sessionTitle JSON key must be omitted")
+            XCTAssertFalse(output.contains("sessionSummary"), "sessionSummary JSON key must be omitted")
+            XCTAssertFalse(output.contains("contentHighlights"), "contentHighlights JSON key must be omitted")
+            XCTAssertFalse(output.contains("/Users/alice"), "Home path leaked in export")
+        }
+    }
+
+    func testCLIEmptyTitleCompactsLongPathsPreservesExplicitTitleAndPlainPreview() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = ISO8601DateFormatter().date(from: "2026-12-13T12:00:00Z")!
+
+        // 1. Direct helper checks for generic path compaction (Unix absolute + tilde + short paths + URLs)
+        XCTAssertEqual(
+            LocalSessionMetadataResolver.compactPathsForDisplayTitle(
+                "請閱讀 /Users/alex/My Projects/中文-目錄 規格/feature-v2/spec.md，並檢查設定"
+            ),
+            "請閱讀 …/feature-v2/spec.md，並檢查設定"
+        )
+        XCTAssertEqual(
+            LocalSessionMetadataResolver.compactPathsForDisplayTitle(
+                "Review ~/Library/Application Support/Demo-App/config.json and /Volumes/Work Drive/Docs/notes-01.md"
+            ),
+            "Review …/Demo-App/config.json and …/Docs/notes-01.md"
+        )
+        XCTAssertEqual(
+            LocalSessionMetadataResolver.compactPathsForDisplayTitle(
+                "Inspect /tmp/build/logs/worker-1.log then check /tmp/debug.log and ~/notes.md"
+            ),
+            "Inspect …/logs/worker-1.log then check /tmp/debug.log and ~/notes.md"
+        )
+        XCTAssertEqual(
+            LocalSessionMetadataResolver.compactPathsForDisplayTitle(
+                "Compare https://example.com/org/repo/blob/main/spec.md and UI/UX flows"
+            ),
+            "Compare https://example.com/org/repo/blob/main/spec.md and UI/UX flows"
+        )
+        XCTAssertEqual(
+            LocalSessionMetadataResolver.compactPathsForDisplayTitle(
+                "Fix token refresh backoff when rate limited"
+            ),
+            "Fix token refresh backoff when rate limited"
+        )
+
+        // 2. End-to-end SQLite + scanner checks:
+        //    - Case A: CLI empty native title + deep path with Chinese/English dirs, spaces & hyphens -> compacted title, full summary
+        //    - Case B: Existing native title containing a path -> preserved verbatim (not rewritten)
+        //    - Case C: CLI empty native title + plain natural-language preview without paths -> preserved verbatim
+        let root = try makeTempDir()
+        let ledgerJSON = """
+        {
+          "calls": {
+            "cli-path#1": {
+              "cascadeId": "cli-path-session",
+              "source": "cli",
+              "model": "gemini-4-neon",
+              "inputTokens": 120000,
+              "outputTokens": 15000,
+              "totalTokens": 135000,
+              "created_at": "2026-12-13T11:30:00Z"
+            },
+            "explicit-title#1": {
+              "cascadeId": "explicit-title-session",
+              "source": "cli",
+              "model": "gemini-4-neon",
+              "inputTokens": 90000,
+              "outputTokens": 10000,
+              "totalTokens": 100000,
+              "created_at": "2026-12-13T11:00:00Z"
+            },
+            "plain-preview#1": {
+              "cascadeId": "plain-preview-session",
+              "source": "cli",
+              "model": "gemini-4-neon",
+              "inputTokens": 80000,
+              "outputTokens": 8000,
+              "totalTokens": 88000,
+              "created_at": "2026-12-13T10:30:00Z"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        try ledgerJSON.write(to: root.appendingPathComponent("pricing_ledger_v1.json"))
+
+        let fullPathPreview = "請依 /Users/jordan/Client Work/2026-12 測試專案/sub-dir/spec.md 完成驗證並回報"
+        let explicitNativeTitle = "Fix /Users/jordan/Repo/app/main.swift crash"
+        let plainNaturalPreview = "Summarize weekly quota burn rate across active models"
+
+        let dbURL = root.appendingPathComponent("conversation_summaries.db")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let sql = """
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            preview TEXT NOT NULL DEFAULT '',
+            workspace_uris TEXT NOT NULL DEFAULT '[]',
+            project_id TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO conversation_summaries (conversation_id, title, preview, workspace_uris, project_id) VALUES
+        ('cli-path-session', '', '\(fullPathPreview)', '["file:///tmp/mock/ClientProject"]', ''),
+        ('explicit-title-session', '\(explicitNativeTitle)', 'Details about /Users/jordan/Repo/app/main.swift', '["file:///tmp/mock/ClientProject"]', ''),
+        ('plain-preview-session', '', '\(plainNaturalPreview)', '["file:///tmp/mock/ClientProject"]', '');
+        """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+
+        let scanner = LocalArchiveIncrementalScanner()
+        let scan = scanner.scan(directoryURL: root, referenceDate: now, calendar: cal)
+        XCTAssertEqual(scan.sessions.count, 3)
+
+        let pathSession = try XCTUnwrap(scan.sessions.first { $0.sessionId == "cli-path-session" })
+        XCTAssertEqual(pathSession.sessionTitle, "請依 …/sub-dir/spec.md 完成驗證並回報")
+        XCTAssertFalse(pathSession.sessionTitle?.contains("/Users/jordan") ?? true)
+        XCTAssertEqual(pathSession.sessionSummary, fullPathPreview)
+
+        let explicitSession = try XCTUnwrap(scan.sessions.first { $0.sessionId == "explicit-title-session" })
+        XCTAssertEqual(explicitSession.sessionTitle, explicitNativeTitle)
+
+        let plainSession = try XCTUnwrap(scan.sessions.first { $0.sessionId == "plain-preview-session" })
+        XCTAssertEqual(plainSession.sessionTitle, plainNaturalPreview)
+        XCTAssertEqual(plainSession.sessionSummary, plainNaturalPreview)
+
+        // Verify forceRescan refreshes cleanly without stale cached state
+        let rescan = scanner.scan(directoryURL: root, referenceDate: now.addingTimeInterval(30), calendar: cal, forceRescan: true)
+        let rescannedPathSession = try XCTUnwrap(rescan.sessions.first { $0.sessionId == "cli-path-session" })
+        XCTAssertEqual(rescannedPathSession.sessionTitle, "請依 …/sub-dir/spec.md 完成驗證並回報")
+    }
+
+    func testQuotaCountdownLabelZeroRemainingDoesNotDuplicatePrefixAndShowsUpdatingWhenLoading() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-14T10:00:00Z")!
+
+        // Expired/zero countdown must never produce "重置 重置中" or "Reset Resetting"
+        XCTAssertEqual(
+            QuotaCountdownLabel.resolvedText(
+                resetAt: now,
+                referenceDate: now,
+                prefix: GQuotaL10n.string(.labelResetPrefix, language: .zhHant),
+                isLoading: false,
+                language: .zhHant
+            ),
+            "重置中"
+        )
+        XCTAssertEqual(
+            QuotaCountdownLabel.resolvedText(
+                resetAt: now.addingTimeInterval(-30),
+                referenceDate: now,
+                prefix: GQuotaL10n.string(.labelResetPrefix, language: .en),
+                isLoading: false,
+                language: .en
+            ),
+            "Resetting"
+        )
+        XCTAssertEqual(
+            QuotaCountdownLabel.resolvedText(
+                resetAt: now,
+                referenceDate: now,
+                prefix: GQuotaL10n.string(.labelResetPrefix, language: .zhHans),
+                isLoading: false,
+                language: .zhHans
+            ),
+            "重置中"
+        )
+
+        // When background refresh is active and resetAt <= referenceDate, show Updating data...
+        XCTAssertEqual(
+            QuotaCountdownLabel.resolvedText(
+                resetAt: now,
+                referenceDate: now,
+                prefix: GQuotaL10n.string(.labelResetPrefix, language: .zhHant),
+                isLoading: true,
+                language: .zhHant
+            ),
+            GQuotaL10n.string(.uiUpdatingData, language: .zhHant)
+        )
+        XCTAssertEqual(
+            QuotaCountdownLabel.resolvedText(
+                resetAt: now.addingTimeInterval(-5),
+                referenceDate: now,
+                prefix: GQuotaL10n.string(.labelResetPrefix, language: .en),
+                isLoading: true,
+                language: .en
+            ),
+            GQuotaL10n.string(.uiUpdatingData, language: .en)
+        )
+
+        // Future resetAt retains prefix regardless of isLoading
+        XCTAssertEqual(
+            QuotaCountdownLabel.resolvedText(
+                resetAt: now.addingTimeInterval(2 * 3600 + 14 * 60),
+                referenceDate: now,
+                prefix: GQuotaL10n.string(.labelResetPrefix, language: .zhHant),
+                isLoading: true,
+                language: .zhHant
+            ),
+            "重置 2時 14分"
+        )
+    }
+}

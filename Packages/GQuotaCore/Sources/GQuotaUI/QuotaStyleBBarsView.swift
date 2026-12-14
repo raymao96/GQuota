@@ -12,6 +12,7 @@ public struct QuotaPaceBarRow: View {
     public let referenceDate: Date
     public let useLiveRelativeText: Bool
     public var compactLayout: Bool = false
+    public var isLoading: Bool = false
 
     public init(
         label: String,
@@ -22,7 +23,8 @@ public struct QuotaPaceBarRow: View {
         isPrimary: Bool,
         referenceDate: Date = Date(),
         useLiveRelativeText: Bool = false,
-        compactLayout: Bool = false
+        compactLayout: Bool = false,
+        isLoading: Bool = false
     ) {
         self.label = label
         self.pool = pool
@@ -33,6 +35,7 @@ public struct QuotaPaceBarRow: View {
         self.referenceDate = referenceDate
         self.useLiveRelativeText = useLiveRelativeText
         self.compactLayout = compactLayout
+        self.isLoading = isLoading
     }
 
     public var body: some View {
@@ -79,7 +82,8 @@ public struct QuotaPaceBarRow: View {
             QuotaCountdownLabel(
                 resetAt: window.resetAt,
                 referenceDate: referenceDate,
-                useLiveRelativeText: useLiveRelativeText
+                useLiveRelativeText: useLiveRelativeText,
+                isLoading: isLoading
             )
             .font(.system(size: compactLayout ? 10.5 : 11.5, weight: .medium, design: .rounded))
             .monospacedDigit()
@@ -228,7 +232,8 @@ public struct StyleBPoolCardView: View {
                         isPrimary: true,
                         referenceDate: referenceDate,
                         useLiveRelativeText: useLiveRelativeText,
-                        compactLayout: compactLayout
+                        compactLayout: compactLayout,
+                        isLoading: isLoading
                     )
                     QuotaPaceBarRow(
                         label: GQuotaL10n.string(.labelWeek, language: lang),
@@ -239,7 +244,8 @@ public struct StyleBPoolCardView: View {
                         isPrimary: false,
                         referenceDate: referenceDate,
                         useLiveRelativeText: useLiveRelativeText,
-                        compactLayout: compactLayout
+                        compactLayout: compactLayout,
+                        isLoading: isLoading
                     )
 
                     if let secondary = snapshot.secondaryPool {
@@ -283,7 +289,8 @@ public struct StyleBPoolCardView: View {
                                     QuotaCountdownLabel(
                                         resetAt: secReset.resetAt,
                                         referenceDate: referenceDate,
-                                        useLiveRelativeText: useLiveRelativeText
+                                        useLiveRelativeText: useLiveRelativeText,
+                                        isLoading: isLoading
                                     )
                                     Text(")")
                                 }

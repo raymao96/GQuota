@@ -100,9 +100,7 @@ jobs:
             fi
           done
 
-          sed 's/\$(APP_GROUP_ID)/group.io.github.gquota.shared/g' Apps/GQuotaMacWidget/GQuotaMacWidget.entitlements > /tmp/widget.entitlements
-          sed -e 's/\$(APP_GROUP_ID)/group.io.github.gquota.shared/g' \
-              -e 's/\$(PRODUCT_BUNDLE_IDENTIFIER)/io.github.gquota.mac/g' \
+          sed -e 's/\$(PRODUCT_BUNDLE_IDENTIFIER)/io.github.gquota.mac/g' \
               Apps/GQuotaMac/GQuotaMac.Sideload.entitlements > /tmp/app.entitlements
 
           sparkle_fw="dist/GQuota.app/Contents/Frameworks/Sparkle.framework"
@@ -118,7 +116,6 @@ jobs:
             codesign --force --sign - "$sparkle_fw"
           fi
 
-          codesign --force --sign - --entitlements /tmp/widget.entitlements dist/GQuota.app/Contents/PlugIns/GQuotaMacWidget.appex
           codesign --force --sign - --entitlements /tmp/app.entitlements dist/GQuota.app
           codesign --verify --deep --strict --verbose=2 dist/GQuota.app
 

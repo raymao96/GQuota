@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import GQuotaCore
 import GQuotaUI
 
@@ -33,9 +34,484 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Embedded two-column Bento Settings view rendered inside the Dashboard right-hand detail pane.
+struct DashboardSettingsView: View {
+    @ObservedObject var viewModel: QuotaAppViewModel
+    @ObservedObject var updater: AppUpdaterController
+    @ObservedObject var launchAtLogin: LaunchAtLoginController
+    var onOpenSignIn: () -> Void
+    var onSignOut: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.gquotaLanguage) private var explicitLanguage
+    @Environment(\.locale) private var environmentLocale
+    @State private var copiedDiagnostics = false
+    @State private var showingClearHistoryConfirmation = false
+
+    init(
+        viewModel: QuotaAppViewModel,
+        updater: AppUpdaterController,
+        launchAtLogin: LaunchAtLoginController? = nil,
+        onOpenSignIn: @escaping () -> Void,
+        onSignOut: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self.updater = updater
+        self._launchAtLogin = ObservedObject(wrappedValue: launchAtLogin ?? .shared)
+        self.onOpenSignIn = onOpenSignIn
+        self.onSignOut = onSignOut
+    }
+
+    private var lang: AppLanguage {
+        GQuotaL10n.resolveViewLanguage(explicitLanguage: explicitLanguage, environmentLocale: environmentLocale)
+    }
+
+    private var isLocalMode: Bool {
+        !viewModel.bundle.isSignedIn
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let metrics = SettingsLayoutMetrics.forViewportHeight(proxy.size.height)
+            DashboardScrollContainer {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: metrics.cardSpacing) {
+                        menuBarDisplayCard
+                        if isLocalMode {
+                            localTokenStatsCard
+                        } else {
+                            autoRefreshCard
+                        }
+                        diagnosticsCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
+
+                    VStack(alignment: .leading, spacing: metrics.cardSpacing) {
+                        googleAccountCard
+                        if !isLocalMode {
+                            subscriptionCard
+                            localTokenStatsCard
+                        }
+                        if updater.isSupported {
+                            softwareUpdateCard
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, metrics.outerVerticalPadding)
+                .frame(maxWidth: 1120, minHeight: proxy.size.height, alignment: .topLeading)
+                .environment(\.settingsLayoutMetrics, metrics)
+            }
+        }
+        .alert(
+            GQuotaL10n.string(.settingsClearLocalHistoryConfirmTitle, language: lang),
+            isPresented: $showingClearHistoryConfirmation
+        ) {
+            Button(GQuotaL10n.string(.settingsClearLocalHistoryConfirmButton, language: lang), role: .destructive) {
+                viewModel.clearLocalUsageHistory()
+            }
+            Button(GQuotaL10n.string(.settingsCancel, language: lang), role: .cancel) {}
+        } message: {
+            Text(GQuotaL10n.string(.settingsClearLocalHistoryConfirmBody, language: lang))
+        }
+    }
+
+    private var menuBarDisplayCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(isLocalMode ? .settingsSectionGeneralAppearance : .settingsSectionMenuBarDisplay, language: lang)) {
+            if !isLocalMode {
+                SettingsRow {
+                    HStack(spacing: 12) {
+                        Text(GQuotaL10n.string(.settingsSparkRingSource, language: lang))
+                            .font(.system(size: 13))
+                        Spacer(minLength: 12)
+                        Picker("", selection: Binding(
+                            get: { viewModel.bundle.preferences.menuBarFocus },
+                            set: { viewModel.setMenuBarFocus($0) }
+                        )) {
+                            ForEach(MenuBarPoolFocus.allCases) { focus in
+                                Text(focus.label(for: lang)).tag(focus)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                }
+
+                SettingsRow {
+                    HStack(spacing: 12) {
+                        Text(GQuotaL10n.string(.settingsShowMenuBarPercentage, language: lang))
+                            .font(.system(size: 13))
+                        Spacer(minLength: 12)
+                        Toggle("", isOn: Binding(
+                            get: { viewModel.bundle.preferences.showMenuBarPercentage },
+                            set: { viewModel.setShowMenuBarPercentage($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                    }
+                }
+            }
+
+            SettingsRow {
+                HStack(spacing: 12) {
+                    Text(GQuotaL10n.string(.settingsKeepInDock, language: lang))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(
+                        get: { viewModel.bundle.preferences.showInDock },
+                        set: { viewModel.setShowInDock($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+            }
+
+            SettingsRow {
+                LaunchAtLoginSettingsRow(launchAtLogin: launchAtLogin, language: lang)
+            }
+
+            if !isLocalMode {
+                SettingsRow {
+                    HStack(spacing: 12) {
+                        Text(GQuotaL10n.string(.settingsDisplayMode, language: lang))
+                            .font(.system(size: 13))
+                        Spacer(minLength: 12)
+                        Picker("", selection: Binding(
+                            get: { viewModel.bundle.preferences.displayMode },
+                            set: { viewModel.setDisplayMode($0) }
+                        )) {
+                            ForEach(QuotaDisplayMode.allCases) { mode in
+                                Text(mode.label(for: lang)).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 190)
+                    }
+                }
+
+                SettingsRow {
+                    HStack(spacing: 12) {
+                        Text(GQuotaL10n.string(.settingsWidgetStyle, language: lang))
+                            .font(.system(size: 13))
+                        Spacer(minLength: 12)
+                        Picker("", selection: Binding(
+                            get: { viewModel.bundle.preferences.style },
+                            set: { viewModel.setStyle($0) }
+                        )) {
+                            ForEach(WidgetVisualStyle.allCases) { style in
+                                Text(style.label(for: lang)).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 190)
+                    }
+                }
+            }
+
+            SettingsRow {
+                HStack(spacing: 12) {
+                    Text(GQuotaL10n.string(.settingsTheme, language: lang))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { viewModel.bundle.preferences.theme },
+                        set: { viewModel.setTheme($0) }
+                    )) {
+                        ForEach(ThemePreference.allCases) { theme in
+                            Text(theme.label(for: lang)).tag(theme)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 190)
+                }
+            }
+
+            SettingsRow(showDivider: false) {
+                DockIconPickerRow(viewModel: viewModel, language: lang)
+            }
+        }
+    }
+
+    private var autoRefreshCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionAutoRefresh, language: lang)) {
+            SettingsRow {
+                HStack(spacing: 12) {
+                    Text(GQuotaL10n.format(.settingsBackgroundIntervalFormat, language: lang, Int(viewModel.backgroundIntervalMinutes)))
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                    Spacer(minLength: 12)
+                    Slider(value: $viewModel.backgroundIntervalMinutes, in: 5...60, step: 5)
+                        .frame(width: 165)
+                }
+            }
+
+            SettingsRow(showDivider: false) {
+                HStack(spacing: 12) {
+                    Text(GQuotaL10n.string(.settingsNotifyUnexpectedReset, language: lang))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(
+                        get: { viewModel.bundle.preferences.notifyOnUnexpectedReset },
+                        set: { viewModel.setNotifyOnUnexpectedReset($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+            }
+        }
+    }
+
+    private var diagnosticsCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionDiagnostics, language: lang)) {
+            SettingsRow(showDivider: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(GQuotaL10n.string(
+                        isLocalMode ? .settingsLocalDiagnosticsDescription : .settingsDiagnosticsDescription,
+                        language: lang
+                    ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(spacing: 10) {
+                        Spacer()
+                        Button(GQuotaL10n.string(.settingsExportDiagnosticsBundle, language: lang)) {
+                            exportDiagnosticsBundle()
+                        }
+                        .fixedSize()
+
+                        Button(copiedDiagnostics
+                            ? GQuotaL10n.string(.settingsCopied, language: lang)
+                            : GQuotaL10n.string(.settingsCopyRedactedStructure, language: lang)) {
+                            let report = viewModel.buildRedactedDiagnosticReport()
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(report, forType: .string)
+                            copiedDiagnostics = true
+                        }
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
+    private var googleAccountCard: some View {
+        SettingsBentoCard(
+            title: GQuotaL10n.string(.settingsSectionGoogleAccount, language: lang)
+        ) {
+            SettingsRow(showDivider: !isLocalMode) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(viewModel.bundle.isSignedIn
+                            ? GQuotaL10n.string(.settingsSignedInTitle, language: lang)
+                            : GQuotaL10n.string(.settingsLocalModeStatusTitle, language: lang))
+                            .font(.subheadline.weight(.semibold))
+                        Text(GQuotaL10n.string(
+                            viewModel.bundle.isSignedIn ? .settingsCookiesLocalOnly : .settingsLocalModeSignInPrompt,
+                            language: lang
+                        ))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if viewModel.bundle.isSignedIn {
+                        Button(GQuotaL10n.string(.popoverSignOut, language: lang), role: .destructive) {
+                            onSignOut()
+                        }
+                        .fixedSize()
+                    } else {
+                        Button(GQuotaL10n.string(.uiSignInWithGoogle, language: lang)) {
+                            onOpenSignIn()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .fixedSize()
+                    }
+                }
+            }
+
+            if !isLocalMode {
+                SettingsRow {
+                    SettingsPoolStatusRow(
+                        title: PoolKind.gemini.displayName,
+                        endpointHint: "gemini.google.com/usage",
+                        snapshot: viewModel.bundle.gemini,
+                        errorDetail: viewModel.bundle.geminiErrorDetail,
+                        isRefreshing: viewModel.isRefreshingGemini
+                    )
+                }
+
+                SettingsRow(showDivider: false) {
+                    SettingsPoolStatusRow(
+                        title: PoolKind.antigravity.displayName,
+                        endpointHint: "antigravity.google.com",
+                        snapshot: viewModel.bundle.antigravity,
+                        errorDetail: viewModel.bundle.antigravityErrorDetail,
+                        isRefreshing: viewModel.isRefreshingAntigravity
+                    )
+                }
+            }
+        }
+    }
+
+    private var subscriptionCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionSubscription, language: lang)) {
+            SubscriptionPlanSettingsRows(viewModel: viewModel, language: lang)
+        }
+    }
+
+    private var localTokenStatsCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionLocalTokenStats, language: lang)) {
+            if !isLocalMode {
+                SettingsRow {
+                    HStack(spacing: 12) {
+                        Text(GQuotaL10n.string(.popoverShowLocalTokens, language: lang))
+                            .font(.system(size: 13))
+                        Spacer(minLength: 12)
+                        Toggle("", isOn: Binding(
+                            get: { viewModel.bundle.preferences.showLocalTokens },
+                            set: { viewModel.setShowLocalTokens($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                    }
+                }
+            }
+
+            SettingsRow {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(GQuotaL10n.string(.settingsLocalAgyDirectory, language: lang))
+                            .font(.subheadline.weight(.medium))
+                        Text(GQuotaL10n.string(.settingsLocalAgyDirectorySubtitle, language: lang))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if viewModel.hasAuthorizedLocalDirectory {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(AuroraPalette.statusTint(for: .accountSession))
+                                .frame(width: 6, height: 6)
+                            Text(GQuotaL10n.string(.settingsAuthorizedStatus, language: lang))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundStyle(AuroraPalette.statusTint(for: .accountSession))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(AuroraPalette.statusTint(for: .accountSession).opacity(0.14))
+                        )
+                    }
+                    Button(GQuotaL10n.string(
+                        viewModel.hasAuthorizedLocalDirectory ? .settingsReauthorizeFolder : .settingsAuthorizeFolder,
+                        language: lang
+                    )) {
+                        viewModel.authorizeLocalGeminiDirectory()
+                    }
+                    .fixedSize()
+                }
+            }
+
+            SettingsRow(showDivider: false) {
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(GQuotaL10n.format(.settingsPricingVersionFormat, language: lang, viewModel.pricingCatalogStatus.version))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let sourceLabel = GQuotaL10n.string(
+                            viewModel.pricingCatalogStatus.source == .remoteCached
+                                ? .settingsPricingSourceRemote
+                                : .settingsPricingSourceBuiltIn,
+                            language: lang
+                        )
+                        let updatedLabel = viewModel.pricingCatalogStatus.lastUpdatedAt.map {
+                            Self.pricingTimestampFormatter.string(from: $0)
+                        } ?? GQuotaL10n.string(.settingsPricingNeverUpdated, language: lang)
+                        Text(GQuotaL10n.format(.settingsPricingMetaFormat, language: lang, sourceLabel, updatedLabel))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    HStack(spacing: 8) {
+                        Spacer()
+                        Button(GQuotaL10n.string(.settingsPricingCheckUpdate, language: lang)) {
+                            Task { await viewModel.refreshPricingCatalog() }
+                        }
+                        .fixedSize()
+                        Button(GQuotaL10n.string(.settingsClearLocalHistory, language: lang), role: .destructive) {
+                            showingClearHistoryConfirmation = true
+                        }
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
+    private var softwareUpdateCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: lang)) {
+            SettingsRow {
+                HStack(spacing: 12) {
+                    Text(GQuotaL10n.string(.settingsAutoCheckUpdates, language: lang))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.automaticallyChecksForUpdates = $0 }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+            }
+
+            SettingsRow(showDivider: false) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(GQuotaL10n.string(.settingsCurrentVersion, language: lang))
+                            .font(.system(size: 13))
+                        Text(updater.currentVersionDisplay)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 12)
+                    Button(GQuotaL10n.string(.settingsCheckForUpdates, language: lang)) {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    private func exportDiagnosticsBundle() {
+        guard let data = viewModel.buildRedactedDiagnosticsJSONData() else { return }
+        presentDiagnosticsSavePanel(data: data)
+    }
+
+    private static let pricingTimestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .short
+        return f
+    }()
+}
+
 struct SettingsView: View {
     @ObservedObject var viewModel: QuotaAppViewModel
     @ObservedObject var updater: AppUpdaterController
+    @ObservedObject var launchAtLogin: LaunchAtLoginController
     var onOpenSignIn: () -> Void
     var onSignOut: () -> Void
 
@@ -44,16 +520,19 @@ struct SettingsView: View {
     @Environment(\.locale) private var environmentLocale
     @State private var selectedTab: SettingsTab
     @State private var copiedDiagnostics = false
+    @State private var showingClearHistoryConfirmation = false
 
     init(
         viewModel: QuotaAppViewModel,
         updater: AppUpdaterController,
+        launchAtLogin: LaunchAtLoginController? = nil,
         initialTab: SettingsTab = .general,
         onOpenSignIn: @escaping () -> Void,
         onSignOut: @escaping () -> Void
     ) {
         self.viewModel = viewModel
         self.updater = updater
+        self._launchAtLogin = ObservedObject(wrappedValue: launchAtLogin ?? .shared)
         self.onOpenSignIn = onOpenSignIn
         self.onSignOut = onSignOut
         self._selectedTab = State(initialValue: initialTab)
@@ -61,6 +540,10 @@ struct SettingsView: View {
 
     private var lang: AppLanguage {
         GQuotaL10n.resolveViewLanguage(explicitLanguage: explicitLanguage, environmentLocale: environmentLocale)
+    }
+
+    private var isLocalMode: Bool {
+        !viewModel.bundle.isSignedIn
     }
 
     var body: some View {
@@ -84,7 +567,6 @@ struct SettingsView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(PopoverDockedWindowPositioner())
     }
 
     private var settingsTabBar: some View {
@@ -132,34 +614,50 @@ struct SettingsView: View {
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionMenuBarDisplay, language: lang)) {
-                SettingsRow {
-                    HStack(spacing: 12) {
-                        Text(GQuotaL10n.string(.settingsSparkRingSource, language: lang))
-                            .font(.system(size: 13))
-                        Spacer(minLength: 12)
-                        Picker("", selection: Binding(
-                            get: { viewModel.bundle.preferences.menuBarFocus },
-                            set: { viewModel.setMenuBarFocus($0) }
-                        )) {
-                            ForEach(MenuBarPoolFocus.allCases) { focus in
-                                Text(focus.label(for: lang)).tag(focus)
+            SettingsSectionCard(title: GQuotaL10n.string(isLocalMode ? .settingsSectionGeneralAppearance : .settingsSectionMenuBarDisplay, language: lang)) {
+                if !isLocalMode {
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsSparkRingSource, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Picker("", selection: Binding(
+                                get: { viewModel.bundle.preferences.menuBarFocus },
+                                set: { viewModel.setMenuBarFocus($0) }
+                            )) {
+                                ForEach(MenuBarPoolFocus.allCases) { focus in
+                                    Text(focus.label(for: lang)).tag(focus)
+                                }
                             }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
+                    }
+
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsShowMenuBarPercentage, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Toggle("", isOn: Binding(
+                                get: { viewModel.bundle.preferences.showMenuBarPercentage },
+                                set: { viewModel.setShowMenuBarPercentage($0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
                     }
                 }
 
                 SettingsRow {
                     HStack(spacing: 12) {
-                        Text(GQuotaL10n.string(.settingsShowMenuBarPercentage, language: lang))
+                        Text(GQuotaL10n.string(.settingsKeepInDock, language: lang))
                             .font(.system(size: 13))
                         Spacer(minLength: 12)
                         Toggle("", isOn: Binding(
-                            get: { viewModel.bundle.preferences.showMenuBarPercentage },
-                            set: { viewModel.setShowMenuBarPercentage($0) }
+                            get: { viewModel.bundle.preferences.showInDock },
+                            set: { viewModel.setShowInDock($0) }
                         ))
                         .labelsHidden()
                         .toggleStyle(.switch)
@@ -167,44 +665,50 @@ struct SettingsView: View {
                 }
 
                 SettingsRow {
-                    HStack(spacing: 12) {
-                        Text(GQuotaL10n.string(.settingsDisplayMode, language: lang))
-                            .font(.system(size: 13))
-                        Spacer(minLength: 12)
-                        Picker("", selection: Binding(
-                            get: { viewModel.bundle.preferences.displayMode },
-                            set: { viewModel.setDisplayMode($0) }
-                        )) {
-                            ForEach(QuotaDisplayMode.allCases) { mode in
-                                Text(mode.label(for: lang)).tag(mode)
+                    LaunchAtLoginSettingsRow(launchAtLogin: launchAtLogin, language: lang)
+                }
+
+                if !isLocalMode {
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsDisplayMode, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Picker("", selection: Binding(
+                                get: { viewModel.bundle.preferences.displayMode },
+                                set: { viewModel.setDisplayMode($0) }
+                            )) {
+                                ForEach(QuotaDisplayMode.allCases) { mode in
+                                    Text(mode.label(for: lang)).tag(mode)
+                                }
                             }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 210)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
+                    }
+
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsWidgetStyle, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Picker("", selection: Binding(
+                                get: { viewModel.bundle.preferences.style },
+                                set: { viewModel.setStyle($0) }
+                            )) {
+                                ForEach(WidgetVisualStyle.allCases) { style in
+                                    Text(style.label(for: lang)).tag(style)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 210)
+                        }
                     }
                 }
 
                 SettingsRow {
-                    HStack(spacing: 12) {
-                        Text(GQuotaL10n.string(.settingsWidgetStyle, language: lang))
-                            .font(.system(size: 13))
-                        Spacer(minLength: 12)
-                        Picker("", selection: Binding(
-                            get: { viewModel.bundle.preferences.style },
-                            set: { viewModel.setStyle($0) }
-                        )) {
-                            ForEach(WidgetVisualStyle.allCases) { style in
-                                Text(style.label(for: lang)).tag(style)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
-                    }
-                }
-
-                SettingsRow(showDivider: false) {
                     HStack(spacing: 12) {
                         Text(GQuotaL10n.string(.settingsTheme, language: lang))
                             .font(.system(size: 13))
@@ -222,17 +726,37 @@ struct SettingsView: View {
                         .frame(width: 210)
                     }
                 }
+
+                SettingsRow(showDivider: false) {
+                    DockIconPickerRow(viewModel: viewModel, language: lang)
+                }
             }
 
-            SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionAutoRefresh, language: lang)) {
-                SettingsRow(showDivider: false) {
-                    HStack(spacing: 12) {
-                        Text(GQuotaL10n.format(.settingsBackgroundIntervalFormat, language: lang, Int(viewModel.backgroundIntervalMinutes)))
-                            .font(.system(size: 13))
-                            .monospacedDigit()
-                        Spacer(minLength: 12)
-                        Slider(value: $viewModel.backgroundIntervalMinutes, in: 5...60, step: 5)
-                            .frame(width: 180)
+            if !isLocalMode {
+                SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionAutoRefresh, language: lang)) {
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.format(.settingsBackgroundIntervalFormat, language: lang, Int(viewModel.backgroundIntervalMinutes)))
+                                .font(.system(size: 13))
+                                .monospacedDigit()
+                            Spacer(minLength: 12)
+                            Slider(value: $viewModel.backgroundIntervalMinutes, in: 5...60, step: 5)
+                                .frame(width: 180)
+                        }
+                    }
+
+                    SettingsRow(showDivider: false) {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsNotifyUnexpectedReset, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Toggle("", isOn: Binding(
+                                get: { viewModel.bundle.preferences.notifyOnUnexpectedReset },
+                                set: { viewModel.setNotifyOnUnexpectedReset($0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
                     }
                 }
             }
@@ -278,15 +802,20 @@ struct SettingsView: View {
 
     private var accountTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionGoogleAccount, language: lang)) {
-                SettingsRow {
+            SettingsSectionCard(
+                title: GQuotaL10n.string(.settingsSectionGoogleAccount, language: lang)
+            ) {
+                SettingsRow(showDivider: !isLocalMode) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(viewModel.bundle.isSignedIn
                                 ? GQuotaL10n.string(.settingsSignedInTitle, language: lang)
-                                : GQuotaL10n.string(.settingsNotSignedInTitle, language: lang))
+                                : GQuotaL10n.string(.settingsLocalModeStatusTitle, language: lang))
                                 .font(.headline)
-                            Text(GQuotaL10n.string(.settingsCookiesLocalOnly, language: lang))
+                            Text(GQuotaL10n.string(
+                                viewModel.bundle.isSignedIn ? .settingsCookiesLocalOnly : .settingsLocalModeSignInPrompt,
+                                language: lang
+                            ))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -308,22 +837,32 @@ struct SettingsView: View {
                     }
                 }
 
-                SettingsRow {
-                    poolStatusRow(
-                        title: PoolKind.gemini.displayName,
-                        endpointHint: "gemini.google.com/usage",
-                        snapshot: viewModel.bundle.gemini,
-                        errorDetail: viewModel.bundle.geminiErrorDetail
-                    )
-                }
+                if !isLocalMode {
+                    SettingsRow {
+                        SettingsPoolStatusRow(
+                            title: PoolKind.gemini.displayName,
+                            endpointHint: "gemini.google.com/usage",
+                            snapshot: viewModel.bundle.gemini,
+                            errorDetail: viewModel.bundle.geminiErrorDetail,
+                            isRefreshing: viewModel.isRefreshingGemini
+                        )
+                    }
 
-                SettingsRow(showDivider: false) {
-                    poolStatusRow(
-                        title: PoolKind.antigravity.displayName,
-                        endpointHint: "antigravity.google.com",
-                        snapshot: viewModel.bundle.antigravity,
-                        errorDetail: viewModel.bundle.antigravityErrorDetail
-                    )
+                    SettingsRow(showDivider: false) {
+                        SettingsPoolStatusRow(
+                            title: PoolKind.antigravity.displayName,
+                            endpointHint: "antigravity.google.com",
+                            snapshot: viewModel.bundle.antigravity,
+                            errorDetail: viewModel.bundle.antigravityErrorDetail,
+                            isRefreshing: viewModel.isRefreshingAntigravity
+                        )
+                    }
+                }
+            }
+
+            if viewModel.bundle.isSignedIn {
+                SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionSubscription, language: lang)) {
+                    SubscriptionPlanSettingsRows(viewModel: viewModel, language: lang)
                 }
             }
         }
@@ -332,21 +871,23 @@ struct SettingsView: View {
     private var advancedTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionLocalTokenStats, language: lang)) {
-                SettingsRow {
-                    HStack(spacing: 12) {
-                        Text(GQuotaL10n.string(.popoverShowLocalTokens, language: lang))
-                            .font(.system(size: 13))
-                        Spacer(minLength: 12)
-                        Toggle("", isOn: Binding(
-                            get: { viewModel.bundle.preferences.showLocalTokens },
-                            set: { viewModel.setShowLocalTokens($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
+                if !isLocalMode {
+                    SettingsRow {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.popoverShowLocalTokens, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Toggle("", isOn: Binding(
+                                get: { viewModel.bundle.preferences.showLocalTokens },
+                                set: { viewModel.setShowLocalTokens($0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
                     }
                 }
 
-                SettingsRow(showDivider: false) {
+                SettingsRow {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(GQuotaL10n.string(.settingsLocalAgyDirectory, language: lang))
@@ -381,39 +922,266 @@ struct SettingsView: View {
                         .fixedSize()
                     }
                 }
-            }
 
-            SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionDiagnostics, language: lang)) {
                 SettingsRow(showDivider: false) {
                     HStack(spacing: 12) {
-                        Text(GQuotaL10n.string(.settingsDiagnosticsDescription, language: lang))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Button(copiedDiagnostics
-                            ? GQuotaL10n.string(.settingsCopied, language: lang)
-                            : GQuotaL10n.string(.settingsCopyRedactedStructure, language: lang)) {
-                            let report = viewModel.buildRedactedDiagnosticReport()
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(report, forType: .string)
-                            copiedDiagnostics = true
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(GQuotaL10n.format(.settingsPricingVersionFormat, language: lang, viewModel.pricingCatalogStatus.version))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            let sourceLabel = GQuotaL10n.string(
+                                viewModel.pricingCatalogStatus.source == .remoteCached
+                                    ? .settingsPricingSourceRemote
+                                    : .settingsPricingSourceBuiltIn,
+                                language: lang
+                            )
+                            let updatedLabel = viewModel.pricingCatalogStatus.lastUpdatedAt.map {
+                                Self.pricingTimestampFormatter.string(from: $0)
+                            } ?? GQuotaL10n.string(.settingsPricingNeverUpdated, language: lang)
+                            Text(GQuotaL10n.format(.settingsPricingMetaFormat, language: lang, sourceLabel, updatedLabel))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Spacer(minLength: 8)
+                        Button(GQuotaL10n.string(.settingsPricingCheckUpdate, language: lang)) {
+                            Task { await viewModel.refreshPricingCatalog() }
+                        }
+                        .fixedSize()
+                        Button(GQuotaL10n.string(.settingsClearLocalHistory, language: lang), role: .destructive) {
+                            showingClearHistoryConfirmation = true
                         }
                         .fixedSize()
                     }
                 }
             }
+
+            SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionDiagnostics, language: lang)) {
+                SettingsRow(showDivider: false) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(GQuotaL10n.string(
+                            isLocalMode ? .settingsLocalDiagnosticsDescription : .settingsDiagnosticsDescription,
+                            language: lang
+                        ))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        HStack(spacing: 10) {
+                            Spacer()
+                            Button(GQuotaL10n.string(.settingsExportDiagnosticsBundle, language: lang)) {
+                                exportDiagnosticsBundle()
+                            }
+                            .fixedSize()
+
+                            Button(copiedDiagnostics
+                                ? GQuotaL10n.string(.settingsCopied, language: lang)
+                                : GQuotaL10n.string(.settingsCopyRedactedStructure, language: lang)) {
+                                let report = viewModel.buildRedactedDiagnosticReport()
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(report, forType: .string)
+                                copiedDiagnostics = true
+                            }
+                            .fixedSize()
+                        }
+                    }
+                }
+            }
+        }
+        .alert(GQuotaL10n.string(.settingsClearLocalHistoryConfirmTitle, language: lang), isPresented: $showingClearHistoryConfirmation) {
+            Button(GQuotaL10n.string(.settingsClearLocalHistoryConfirmButton, language: lang), role: .destructive) {
+                viewModel.clearLocalUsageHistory()
+            }
+            Button(GQuotaL10n.string(.settingsCancel, language: lang), role: .cancel) {}
+        } message: {
+            Text(GQuotaL10n.string(.settingsClearLocalHistoryConfirmBody, language: lang))
         }
     }
 
-    @ViewBuilder
-    private func poolStatusRow(
-        title: String,
-        endpointHint: String,
-        snapshot: QuotaSnapshot,
-        errorDetail: String?
-    ) -> some View {
+    private func exportDiagnosticsBundle() {
+        guard let data = viewModel.buildRedactedDiagnosticsJSONData() else { return }
+        presentDiagnosticsSavePanel(data: data)
+    }
+
+    private static let pricingTimestampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .short
+        return f
+    }()
+}
+
+@MainActor
+private func presentDiagnosticsSavePanel(data: Data) {
+    NSApp.activate(ignoringOtherApps: true)
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.json]
+    panel.nameFieldStringValue = "gquota-redacted-diagnostics.json"
+    panel.canCreateDirectories = true
+
+    let writeData: (URL) -> Void = { url in
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+
+    if let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) {
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            writeData(url)
+        }
+    } else if panel.runModal() == .OK, let url = panel.url {
+        writeData(url)
+    }
+}
+
+private struct DockIconPickerRow: View {
+    @ObservedObject var viewModel: QuotaAppViewModel
+    let language: AppLanguage
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredStyle: DockIconStyle?
+
+    private var selectedStyle: DockIconStyle {
+        viewModel.bundle.preferences.dockIconStyle
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Text(GQuotaL10n.string(.settingsDockIcon, language: language))
+                    .font(.system(size: 13))
+                Spacer(minLength: 12)
+                Text(selectedStyle.label(for: language))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(DockIconStyle.allCases) { style in
+                    let isSelected = style == selectedStyle
+                    let isHovered = hoveredStyle == style
+                    Button {
+                        viewModel.setDockIconStyle(style)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(style.assetName)
+                                .resizable()
+                                .interpolation(.high)
+                                .antialiased(true)
+                                .aspectRatio(1, contentMode: .fit)
+                                .frame(width: 42, height: 42)
+                                .padding(3)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(
+                                            isSelected
+                                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                                                : (isHovered
+                                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                                    : Color.clear)
+                                        )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(
+                                            isSelected ? Color.accentColor : Color.clear,
+                                            lineWidth: 2
+                                        )
+                                )
+
+                            Text(style.label(for: language))
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(style.label(for: language))
+                    .accessibilityLabel(style.label(for: language))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .onHover { hovering in
+                        hoveredStyle = hovering ? style : (hoveredStyle == style ? nil : hoveredStyle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct LaunchAtLoginSettingsRow: View {
+    @ObservedObject var launchAtLogin: LaunchAtLoginController
+    let language: AppLanguage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(GQuotaL10n.string(.settingsLaunchAtLogin, language: language))
+                    .font(.system(size: 13))
+                Spacer(minLength: 12)
+                Toggle("", isOn: Binding(
+                    get: { launchAtLogin.isEnabled },
+                    set: { launchAtLogin.setEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+            }
+
+            if launchAtLogin.status == .requiresApproval {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DashboardPalette.costAmber)
+                    Text(GQuotaL10n.string(.settingsLaunchAtLoginRequiresApproval, language: language))
+                        .font(.caption)
+                        .foregroundStyle(DashboardPalette.costAmber)
+                    Spacer(minLength: 8)
+                    Button(GQuotaL10n.string(.settingsLaunchAtLoginOpenSettings, language: language)) {
+                        launchAtLogin.openSystemSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            } else if let error = launchAtLogin.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear {
+            launchAtLogin.refreshStatus()
+        }
+    }
+}
+
+private struct SettingsPoolStatusRow: View {
+    let title: String
+    let endpointHint: String
+    let snapshot: QuotaSnapshot
+    let errorDetail: String?
+    var isRefreshing: Bool = false
+
+    @Environment(\.gquotaLanguage) private var explicitLanguage
+    @Environment(\.locale) private var environmentLocale
+
+    private var lang: AppLanguage {
+        GQuotaL10n.resolveViewLanguage(explicitLanguage: explicitLanguage, environmentLocale: environmentLocale)
+    }
+
+    private var isInitialSyncing: Bool {
+        isRefreshing && snapshot.dataSource == .authRequired
+    }
+
+    var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -425,22 +1193,165 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            StatusDotPill(source: snapshot.dataSource, compact: false)
+            if isInitialSyncing {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(GQuotaL10n.string(.popoverStatusUpdating, language: lang))
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(AuroraPalette.accentColor(for: .gemini))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(AuroraPalette.accentColor(for: .gemini).opacity(0.14))
+                )
+            } else {
+                StatusDotPill(source: snapshot.dataSource, compact: false)
+            }
         }
+    }
+}
+
+private struct SettingsLayoutMetrics: Sendable {
+    let cardSpacing: CGFloat
+    let outerVerticalPadding: CGFloat
+    let cardTitleTop: CGFloat
+    let cardTitleBottom: CGFloat
+    let rowVerticalPadding: CGFloat
+
+    static let standard = SettingsLayoutMetrics(
+        cardSpacing: 14,
+        outerVerticalPadding: 18,
+        cardTitleTop: 13,
+        cardTitleBottom: 7,
+        rowVerticalPadding: 8.5
+    )
+
+    static func forViewportHeight(_ height: CGFloat) -> SettingsLayoutMetrics {
+        if height >= 730 {
+            return .standard
+        } else if height >= 650 {
+            return SettingsLayoutMetrics(
+                cardSpacing: 11,
+                outerVerticalPadding: 14,
+                cardTitleTop: 11,
+                cardTitleBottom: 6,
+                rowVerticalPadding: 7.5
+            )
+        } else {
+            return SettingsLayoutMetrics(
+                cardSpacing: 9,
+                outerVerticalPadding: 10,
+                cardTitleTop: 9,
+                cardTitleBottom: 5,
+                rowVerticalPadding: 6
+            )
+        }
+    }
+}
+
+private struct SettingsLayoutMetricsKey: EnvironmentKey {
+    static let defaultValue: SettingsLayoutMetrics = .standard
+}
+
+private extension EnvironmentValues {
+    var settingsLayoutMetrics: SettingsLayoutMetrics {
+        get { self[SettingsLayoutMetricsKey.self] }
+        set { self[SettingsLayoutMetricsKey.self] = newValue }
+    }
+}
+
+private struct SettingsBentoCard<Content: View>: View {
+    let title: String
+    let badge: String?
+    @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.settingsLayoutMetrics) private var metrics
+
+    init(title: String, badge: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.badge = badge
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DashboardPalette.geminiIndigo)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule()
+                                .fill(DashboardPalette.geminiIndigo.opacity(colorScheme == .dark ? 0.22 : 0.12))
+                        )
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, metrics.cardTitleTop)
+            .padding(.bottom, metrics.cardTitleBottom)
+
+            Divider()
+                .overlay(AuroraPalette.dividerColor(for: colorScheme))
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(.vertical, 3)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AuroraPalette.cardFill(for: colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(AuroraPalette.cardBorder(for: colorScheme), lineWidth: 1)
+        )
     }
 }
 
 private struct SettingsSectionCard<Content: View>: View {
     let title: String
+    let badge: String?
     @ViewBuilder let content: () -> Content
     @Environment(\.colorScheme) private var colorScheme
 
+    init(title: String, badge: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.badge = badge
+        self.content = content
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.88))
-                .padding(.horizontal, 4)
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.88))
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DashboardPalette.geminiIndigo)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(DashboardPalette.geminiIndigo.opacity(colorScheme == .dark ? 0.22 : 0.12))
+                        )
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
                 content()
@@ -464,9 +1375,92 @@ private struct SettingsSectionCard<Content: View>: View {
     }
 }
 
+private struct SubscriptionPlanSettingsRows: View {
+    @ObservedObject var viewModel: QuotaAppViewModel
+    let language: AppLanguage
+
+    var body: some View {
+        let prefs = viewModel.bundle.preferences
+        let isCustom = prefs.subscriptionPlan == .custom
+
+        SettingsRow(showDivider: isCustom) {
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Text(GQuotaL10n.string(.settingsCurrentPlan, language: language))
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if prefs.subscriptionPlanSource == .automatic {
+                        if prefs.detectedSubscriptionPlan != nil {
+                            Text(GQuotaL10n.string(.settingsPlanAutoDetectedBadge, language: language))
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(AuroraPalette.statusTint(for: .accountSession))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule()
+                                        .fill(AuroraPalette.statusTint(for: .accountSession).opacity(0.14))
+                                )
+                        }
+                    } else {
+                        Button(GQuotaL10n.string(.settingsPlanUseAutoDetect, language: language)) {
+                            viewModel.enableAutomaticSubscriptionPlanDetection()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(AuroraPalette.accentColor(for: .gemini))
+                    }
+                }
+                Spacer(minLength: 8)
+                Picker("", selection: Binding(
+                    get: { viewModel.bundle.preferences.subscriptionPlan },
+                    set: { viewModel.setSubscriptionPlan($0) }
+                )) {
+                    ForEach(SubscriptionPlanPreset.allCases) { preset in
+                        Text(preset.label(for: language)).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+        }
+
+        if isCustom {
+            SettingsRow(showDivider: false) {
+                HStack(spacing: 12) {
+                    Text(GQuotaL10n.string(.settingsCustomMonthlyFee, language: language))
+                        .font(.system(size: 13))
+                    Spacer(minLength: 12)
+                    Text("US$")
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        "19.99",
+                        value: Binding(
+                            get: { viewModel.bundle.preferences.subscriptionMonthlyFeeUSD },
+                            set: { viewModel.setSubscriptionMonthlyFeeUSD($0) }
+                        ),
+                        format: .number.precision(.fractionLength(0...2))
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .frame(width: 84)
+                }
+            }
+        }
+    }
+}
+
 private struct SettingsRow<Content: View>: View {
     let showDivider: Bool
     @ViewBuilder let content: () -> Content
+    @Environment(\.settingsLayoutMetrics) private var metrics
 
     init(showDivider: Bool = true, @ViewBuilder content: @escaping () -> Content) {
         self.showDivider = showDivider
@@ -477,7 +1471,7 @@ private struct SettingsRow<Content: View>: View {
         VStack(spacing: 0) {
             content()
                 .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .padding(.vertical, metrics.rowVerticalPadding)
             if showDivider {
                 Divider()
                     .padding(.horizontal, 14)

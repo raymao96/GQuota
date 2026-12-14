@@ -28,6 +28,26 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         public let errorDetail: String?
         public let hitRateLimit: Bool
         public let requiresAuth: Bool
+        public let detectedPlan: SubscriptionPlanPreset?
+        public let redactedPlanDiagnostic: String?
+
+        public init(
+            snapshot: QuotaSnapshot,
+            redactedDiagnostic: String?,
+            errorDetail: String?,
+            hitRateLimit: Bool,
+            requiresAuth: Bool,
+            detectedPlan: SubscriptionPlanPreset? = nil,
+            redactedPlanDiagnostic: String? = nil
+        ) {
+            self.snapshot = snapshot
+            self.redactedDiagnostic = redactedDiagnostic
+            self.errorDetail = errorDetail
+            self.hitRateLimit = hitRateLimit
+            self.requiresAuth = requiresAuth
+            self.detectedPlan = detectedPlan
+            self.redactedPlanDiagnostic = redactedPlanDiagnostic
+        }
     }
 
     enum LoadCompletion {
@@ -115,7 +135,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             const lower = String(url || '').toLowerCase();
             return lower.indexOf('aicode.clients6.google.com/$rpc/') !== -1
                 || lower.indexOf('antigravity.google.com/$rpc/') !== -1
-                || lower.indexOf('/$rpc/') !== -1;
+                || lower.indexOf('/$rpc/') !== -1
+                || lower.indexOf('getuserprofile') !== -1
+                || lower.indexOf('getuseraccountsettings') !== -1;
         };
 
         const matchesQuotaSignal = (url, body) => {
@@ -595,9 +617,44 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             }
         }
 
+        // Collect safe, non-PII subscription/plan badge snippets from allowlisted header/plan/quota containers
+        const domPlanSnippets = [];
+        const planContainers = Array.from(document.querySelectorAll([
+            '[data-plan]',
+            '[data-tier]',
+            '[class*="plan" i]',
+            '[class*="tier" i]',
+            '[class*="subscription" i]',
+            '[class*="badge" i]',
+            '[class*="account" i]',
+            '[data-quota]',
+            '[data-usage]',
+            'header',
+            '[role="banner"]',
+            '[role="dialog"]'
+        ].join(', '))).filter(el => !isExcluded(el));
+        for (const el of planContainers.slice(0, 20)) {
+            const clone = el.cloneNode(true);
+            clone.querySelectorAll(excludedSelector + ', script, style').forEach(n => n.remove());
+            const txt = (clone.innerText || clone.textContent || '').trim();
+            if (!txt) continue;
+            const parts = txt.split(/[\\n\\r|·•]+/);
+            for (const part of parts) {
+                const clean = part.replace(/\\s+/g, ' ').trim();
+                if (!clean || clean.length > 80) continue;
+                if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(clean)) continue;
+                if (/(ultra|pro|free|免費|免费)/i.test(clean) && domPlanSnippets.indexOf(clean) === -1) {
+                    domPlanSnippets.push(clean);
+                    if (domPlanSnippets.length >= 20) break;
+                }
+            }
+            if (domPlanSnippets.length >= 20) break;
+        }
+
         return {
             ssrPayloads,
             domQuotaText: quotaTextSnippets.join('\\n').slice(0, 2500),
+            domPlanSnippets,
             staticNavItems
         };
     })();
@@ -620,6 +677,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     private var observedEndpoints: [String] = []
     private var observedStaticNavItems: [String] = []
     private var observedRPCSkeletons: [(endpoint: String, skeleton: String)] = []
+    private var observedRPCTierResult: SubscriptionTierDetectionResult?
+    private var observedDOMDetectedPlan: SubscriptionPlanPreset?
+    private var lastTierRedactedStructure: String?
     private var lastLoadedURL: URL?
     private var lastDOMProbeDiag: String?
     private var didAttemptSettingsNavigation: Bool = false
@@ -732,8 +792,13 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             )
 
         case .success(.quotaJSON(let rawBody)):
+            if observedRPCTierResult == nil && observedDOMDetectedPlan == nil {
+                await scanPageForPlanBadgeIfNeeded()
+            }
             let data = Data(rawBody.utf8)
             lastRedactedStructure = AntigravityConnectRPCParser.redactedStructureSummary(from: data)
+            let resolvedPlan = resolvedDetectedSubscriptionPlan()
+            let resolvedPlanDiag = resolvedRedactedPlanDiagnostic()
             switch AntigravityConnectRPCParser.parseWebQuotaPayload(data: data, now: now) {
             case .parsed(let gemini, let antigravity):
                 // Primary: Antigravity's Gemini Models pool; Secondary: Claude & GPT models pool
@@ -763,7 +828,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
                         redactedDiagnostic: lastRedactedStructure,
                         errorDetail: nil,
                         hitRateLimit: false,
-                        requiresAuth: false
+                        requiresAuth: false,
+                        detectedPlan: resolvedPlan,
+                        redactedPlanDiagnostic: resolvedPlanDiag
                     )
                 }
                 return makeParseErrorOutcome(reason: "Missing Antigravity quota pool", localTokens: localTokens, now: now, deviceName: deviceName)
@@ -773,6 +840,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             }
 
         case .success(.noQuotaOnPage):
+            if observedRPCTierResult == nil && observedDOMDetectedPlan == nil {
+                await scanPageForPlanBadgeIfNeeded()
+            }
             lastRedactedStructure = buildNoQuotaRedactedDiagnostic()
             lastInterceptSummary = formattedEndpointSummary(prefix: "no_quota_intercepted")
             let httpNote = lastObservedHTTPStatus.flatMap { $0 != 200 ? "HTTP \($0)" : nil }
@@ -793,6 +863,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         observedEndpoints.removeAll()
         observedStaticNavItems.removeAll()
         observedRPCSkeletons.removeAll()
+        observedRPCTierResult = nil
+        observedDOMDetectedPlan = nil
+        lastTierRedactedStructure = nil
         lastObservedHTTPStatus = nil
         lastLoadedURL = nil
         lastDOMProbeDiag = nil
@@ -826,7 +899,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             redactedDiagnostic: lastRedactedStructure,
             errorDetail: reason,
             hitRateLimit: false,
-            requiresAuth: false
+            requiresAuth: false,
+            detectedPlan: resolvedDetectedSubscriptionPlan(),
+            redactedPlanDiagnostic: resolvedRedactedPlanDiagnostic()
         )
     }
 
@@ -945,6 +1020,14 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         return lower.contains("aicode.clients6.google.com/$rpc/")
             || lower.contains("antigravity.google.com/$rpc/")
             || lower.contains("/$rpc/")
+            || isTierProfileEndpoint(lower)
+    }
+
+    static func isTierProfileEndpoint(_ rawURL: String) -> Bool {
+        let lower = rawURL.lowercased()
+        return lower.contains("getuserprofile")
+            || lower.contains("getuseraccountsettings")
+            || lower.contains("getuserstatus")
     }
 
     static func matchesQuotaSignal(url: String, body: String) -> Bool {
@@ -1007,13 +1090,14 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     private func recordObservedRPCSkeleton(endpoint: String, body: String) {
-        let isQuotaEndpoint = endpoint.lowercased().contains("quota")
+        let lower = endpoint.lowercased()
+        let isPriorityEndpoint = lower.contains("quota") || Self.isTierProfileEndpoint(lower)
         guard !observedRPCSkeletons.contains(where: { $0.endpoint == endpoint }),
-              (isQuotaEndpoint || observedRPCSkeletons.count < 6),
-              let skeleton = Self.redactedJSONKeySkeleton(from: body, expandArrays: isQuotaEndpoint) else {
+              (isPriorityEndpoint || observedRPCSkeletons.count < 6),
+              let skeleton = Self.redactedJSONKeySkeleton(from: body, expandArrays: isPriorityEndpoint) else {
             return
         }
-        if isQuotaEndpoint {
+        if isPriorityEndpoint {
             observedRPCSkeletons.insert((endpoint: endpoint, skeleton: skeleton), at: 0)
             if observedRPCSkeletons.count > 7 {
                 observedRPCSkeletons.removeLast()
@@ -1021,6 +1105,47 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         } else {
             observedRPCSkeletons.append((endpoint: endpoint, skeleton: skeleton))
         }
+    }
+
+    private func inspectRPCBodyForSubscriptionTier(endpoint: String, body: String) {
+        let data = Data(body.utf8)
+        let isTierEndpoint = Self.isTierProfileEndpoint(endpoint)
+        if let jsonResult = SubscriptionTierDetector.detectFromJSON(data: data, endpointHint: endpoint) {
+            if observedRPCTierResult == nil || isTierEndpoint {
+                observedRPCTierResult = jsonResult
+            }
+            if isTierEndpoint, let skeleton = Self.redactedJSONKeySkeleton(from: body, expandArrays: true) {
+                lastTierRedactedStructure = "// \(endpoint)\n\(skeleton)"
+            }
+        } else if isTierEndpoint {
+            if let skeleton = Self.redactedJSONKeySkeleton(from: body, expandArrays: true) {
+                lastTierRedactedStructure = "// \(endpoint)\n\(skeleton)"
+            } else {
+                let binaryResult = SubscriptionTierDetector.detectFromBinaryRPC(data: data, endpointHint: endpoint)
+                if let binaryResult {
+                    observedRPCTierResult = observedRPCTierResult ?? binaryResult
+                }
+                let hintLine = binaryResult?.redactedTierFieldSummary ?? "<non-json payload bytes=\(data.count)>"
+                lastTierRedactedStructure = "// \(endpoint)\n\(hintLine)"
+            }
+        }
+    }
+
+    private func resolvedDetectedSubscriptionPlan() -> SubscriptionPlanPreset? {
+        observedRPCTierResult?.plan ?? observedDOMDetectedPlan
+    }
+
+    private func resolvedRedactedPlanDiagnostic() -> String? {
+        if let lastTierRedactedStructure {
+            return lastTierRedactedStructure
+        }
+        if let summary = observedRPCTierResult?.redactedTierFieldSummary {
+            return summary
+        }
+        if let domPlan = observedDOMDetectedPlan {
+            return "dom_badge -> \(domPlan.rawValue)"
+        }
+        return nil
     }
 
     private func recordStaticNavItems(_ items: [String]) {
@@ -1133,19 +1258,41 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         if let navItems = dict["staticNavItems"] as? [String] {
             recordStaticNavItems(navItems)
         }
+        if let planSnippets = dict["domPlanSnippets"] as? [String],
+           let domPlan = SubscriptionTierDetector.detectFromDOMBadgeSnippets(planSnippets) {
+            observedDOMDetectedPlan = observedDOMDetectedPlan ?? domPlan
+        }
         if let ssrPayloads = dict["ssrPayloads"] as? [String] {
             for candidate in ssrPayloads {
+                if observedRPCTierResult == nil,
+                   let tierResult = SubscriptionTierDetector.detectFromJSON(data: Data(candidate.utf8), endpointHint: "ssr") {
+                    observedRPCTierResult = tierResult
+                }
                 if case .parsed = AntigravityConnectRPCParser.parseWebQuotaPayload(data: Data(candidate.utf8)) {
                     return candidate
                 }
             }
         }
         if let domQuotaText = dict["domQuotaText"] as? String,
-           !domQuotaText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           case .parsed = AntigravityConnectRPCParser.parseWebQuotaPayload(data: Data(domQuotaText.utf8)) {
-            return domQuotaText
+           !domQuotaText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if observedDOMDetectedPlan == nil,
+               let domPlan = SubscriptionTierDetector.detectFromDOMText(domQuotaText) {
+                observedDOMDetectedPlan = domPlan
+            }
+            if case .parsed = AntigravityConnectRPCParser.parseWebQuotaPayload(data: Data(domQuotaText.utf8)) {
+                return domQuotaText
+            }
         }
         return nil
+    }
+
+    private func scanPageForPlanBadgeIfNeeded() async {
+        guard let webView = hiddenWebView else { return }
+        if let host = webView.url?.host?.lowercased(),
+           host == "accounts.google.com" || host.hasSuffix(".accounts.google.com") {
+            return
+        }
+        _ = await scanPageForQuotaAndNav(on: webView)
     }
 
     private func triggerSingleSettingsNavigation(on webView: WKWebView, currentURL: URL?) async {
@@ -1192,11 +1339,15 @@ extension AntigravityWebAdapterV1: WKScriptMessageHandler {
 
         if kind == "dom_quota" {
             if let body = dict["body"] as? String,
-               !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               case .parsed = AntigravityConnectRPCParser.parseWebQuotaPayload(data: Data(body.utf8)) {
-                lastObservedHTTPStatus = 200
-                lastInterceptSummary = formattedEndpointSummary(prefix: "frame_dom_parsed(\(redactedEndpoint))")
-                completePendingLoad(with: .success(.quotaJSON(body)), generation: generation)
+               !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if observedDOMDetectedPlan == nil {
+                    observedDOMDetectedPlan = SubscriptionTierDetector.detectFromDOMText(body)
+                }
+                if case .parsed = AntigravityConnectRPCParser.parseWebQuotaPayload(data: Data(body.utf8)) {
+                    lastObservedHTTPStatus = 200
+                    lastInterceptSummary = formattedEndpointSummary(prefix: "frame_dom_parsed(\(redactedEndpoint))")
+                    completePendingLoad(with: .success(.quotaJSON(body)), generation: generation)
+                }
             }
             return
         }
@@ -1204,6 +1355,7 @@ extension AntigravityWebAdapterV1: WKScriptMessageHandler {
         if kind == "rpc_diagnostic" {
             if let body = dict["body"] as? String, !body.isEmpty, Self.isAntigravityRPCEndpoint(urlString) {
                 recordObservedRPCSkeleton(endpoint: redactedEndpoint, body: body)
+                inspectRPCBodyForSubscriptionTier(endpoint: redactedEndpoint, body: body)
             }
             return
         }
@@ -1215,6 +1367,7 @@ extension AntigravityWebAdapterV1: WKScriptMessageHandler {
         guard Self.matchesQuotaSignal(url: urlString, body: body) else {
             if !body.isEmpty, Self.isAntigravityRPCEndpoint(urlString) {
                 recordObservedRPCSkeleton(endpoint: redactedEndpoint, body: body)
+                inspectRPCBodyForSubscriptionTier(endpoint: redactedEndpoint, body: body)
             }
             return
         }
@@ -1240,6 +1393,7 @@ extension AntigravityWebAdapterV1: WKScriptMessageHandler {
             capturedPayloads.append(body)
             if Self.isAntigravityRPCEndpoint(urlString) {
                 recordObservedRPCSkeleton(endpoint: redactedEndpoint, body: body)
+                inspectRPCBodyForSubscriptionTier(endpoint: redactedEndpoint, body: body)
             }
         }
 

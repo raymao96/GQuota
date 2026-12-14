@@ -81,6 +81,7 @@ struct GoogleSignInWindowView: View {
             } else {
                 PersistentGoogleWebView(
                     sessionStore: sessionStore,
+                    language: lang,
                     reloadTrigger: reloadTrigger,
                     onURLChange: { url in
                         currentURLString = url.absoluteString
@@ -140,7 +141,7 @@ struct GoogleSignInWindowView: View {
 
         autoCloseTask?.cancel()
         autoCloseTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             onClose()
         }
@@ -292,10 +293,22 @@ struct PopoverDockedWindowPositioner: NSViewRepresentable {
 
 struct PersistentGoogleWebView: NSViewRepresentable {
     let sessionStore: GoogleSessionStore
+    let language: AppLanguage
     let reloadTrigger: Int
     let onURLChange: (URL) -> Void
     let onLoadingChange: (Bool) -> Void
     let onDetectedSignedIn: () -> Void
+
+    private static func googleLocaleParameters(for language: AppLanguage) -> (hl: String, acceptLanguage: String) {
+        switch language {
+        case .en:
+            return ("en", "en-US,en;q=0.9")
+        case .zhHant:
+            return ("zh-TW", "zh-TW,zh-Hant;q=0.9,en;q=0.8")
+        case .zhHans:
+            return ("zh-CN", "zh-CN,zh-Hans;q=0.9,en;q=0.8")
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -316,8 +329,16 @@ struct PersistentGoogleWebView: NSViewRepresentable {
         context.coordinator.webView = webView
         context.coordinator.lastReloadTrigger = reloadTrigger
 
-        if let url = URL(string: "https://accounts.google.com/ServiceLogin?continue=https://gemini.google.com/usage") {
-            webView.load(URLRequest(url: url))
+        let localeParams = Self.googleLocaleParameters(for: language)
+        var components = URLComponents(string: "https://accounts.google.com/ServiceLogin")
+        components?.queryItems = [
+            URLQueryItem(name: "continue", value: "https://gemini.google.com/usage"),
+            URLQueryItem(name: "hl", value: localeParams.hl)
+        ]
+        if let url = components?.url {
+            var request = URLRequest(url: url)
+            request.setValue(localeParams.acceptLanguage, forHTTPHeaderField: "Accept-Language")
+            webView.load(request)
         }
         return webView
     }
@@ -351,7 +372,7 @@ struct PersistentGoogleWebView: NSViewRepresentable {
 
         init(
             sessionStore: GoogleSessionStore,
-            cookieSettleDelaySeconds: TimeInterval = 0.35,
+            cookieSettleDelaySeconds: TimeInterval = 0.15,
             onURLChange: @escaping (URL) -> Void,
             onLoadingChange: @escaping (Bool) -> Void,
             onDetectedSignedIn: @escaping () -> Void,
@@ -415,7 +436,11 @@ struct PersistentGoogleWebView: NSViewRepresentable {
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             guard let url = webView.url else { return }
             onURLChange(url)
-            skipPostSignInInterstitialIfNeeded(webView: webView, url: url)
+            if Self.isPostSignInInterstitialURL(url) {
+                skipPostSignInInterstitialIfNeeded(webView: webView, url: url)
+                return
+            }
+            evaluateSignInCompletionIfNeeded(webView: webView, url: url)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -489,6 +514,7 @@ struct PersistentGoogleWebView: NSViewRepresentable {
                 }
 
                 self.hasCompletedSignIn = true
+                webView?.stopLoading()
                 self.onLoadingChange(false)
                 self.onDetectedSignedIn()
             }

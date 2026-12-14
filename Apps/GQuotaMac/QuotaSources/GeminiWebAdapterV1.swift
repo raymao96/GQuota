@@ -26,6 +26,26 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
         public let errorDetail: String?
         public let hitRateLimit: Bool
         public let requiresAuth: Bool
+        public let detectedPlan: SubscriptionPlanPreset?
+        public let redactedPlanDiagnostic: String?
+
+        public init(
+            snapshot: QuotaSnapshot,
+            redactedDiagnostic: String?,
+            errorDetail: String?,
+            hitRateLimit: Bool,
+            requiresAuth: Bool,
+            detectedPlan: SubscriptionPlanPreset? = nil,
+            redactedPlanDiagnostic: String? = nil
+        ) {
+            self.snapshot = snapshot
+            self.redactedDiagnostic = redactedDiagnostic
+            self.errorDetail = errorDetail
+            self.hitRateLimit = hitRateLimit
+            self.requiresAuth = requiresAuth
+            self.detectedPlan = detectedPlan
+            self.redactedPlanDiagnostic = redactedPlanDiagnostic
+        }
     }
 
     static let messageHandlerName = "gquotaUsage"
@@ -417,6 +437,85 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
     })();
     """
 
+    /// Extracts short, sanitized plan/tier badge snippets from header, account, and quota containers,
+    /// strictly excluding chat messages, sidebars, editors, and email addresses.
+    static let planBadgeExtractionScript = """
+    (() => {
+        const excludedSelector = [
+            'nav',
+            'aside',
+            '[role="navigation"]',
+            '[role="log"]',
+            '[role="feed"]',
+            'bard-sidenav',
+            'side-nav',
+            'chat-window',
+            'conversation-container',
+            'infinite-scroller',
+            'user-query',
+            'model-response',
+            '[data-message-id]',
+            '.sidebar',
+            '.side-nav',
+            '.chat-history',
+            '.conversation',
+            '[contenteditable="true"]',
+            'textarea',
+            'input',
+            'pre',
+            'code',
+            '.monaco-editor',
+            '.cm-editor'
+        ].join(', ');
+
+        const isExcluded = (el) => {
+            if (!el || !el.closest) return false;
+            return Boolean(el.closest(excludedSelector));
+        };
+
+        const planSelectors = [
+            'header',
+            '[role="banner"]',
+            '[data-plan]',
+            '[data-tier]',
+            '[data-usage]',
+            '[data-quota]',
+            '[class*="plan" i]',
+            '[class*="tier" i]',
+            '[class*="subscription" i]',
+            '[class*="badge" i]',
+            '[class*="usage" i]',
+            '[class*="quota" i]',
+            '[role="dialog"]',
+            'mat-dialog-container'
+        ].join(', ');
+
+        const snippets = [];
+        const containers = Array.from(document.querySelectorAll(planSelectors))
+            .filter(el => !isExcluded(el))
+            .slice(0, 24);
+
+        for (const el of containers) {
+            const clone = el.cloneNode(true);
+            clone.querySelectorAll(excludedSelector + ', script, style').forEach(n => n.remove());
+            const txt = (clone.innerText || clone.textContent || '').trim();
+            if (!txt) continue;
+            const parts = txt.split(/[\\n\\r|·•]+/);
+            for (const part of parts) {
+                const clean = part.replace(/\\s+/g, ' ').trim();
+                if (!clean || clean.length > 80) continue;
+                if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(clean)) continue;
+                if (/(ultra|pro|free|免費|免费)/i.test(clean) && snippets.indexOf(clean) === -1) {
+                    snippets.push(clean);
+                    if (snippets.length >= 24) break;
+                }
+            }
+            if (snippets.length >= 24) break;
+        }
+        return snippets;
+    })();
+    """
+
     /// Single-shot same-origin `GET /_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery`
     /// fallback reading `querySignature` & `variables` from preloaded `expected` JSON scripts.
     static let activeExecuteQueryScript = """
@@ -636,6 +735,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
             let parsed = GeminiQuotaParser.parse(payload: rawPayload, now: now)
             switch parsed {
             case .parsed(let fiveHour, let weekly):
+                let detectedPlan = await detectPlanAfterPageLoad(rawPayload: rawPayload)
                 let snap = QuotaSnapshot(
                     service: .gemini,
                     fiveHour: fiveHour,
@@ -651,7 +751,9 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                     redactedDiagnostic: lastRedactedStructure,
                     errorDetail: nil,
                     hitRateLimit: false,
-                    requiresAuth: false
+                    requiresAuth: false,
+                    detectedPlan: detectedPlan,
+                    redactedPlanDiagnostic: detectedPlan.map { "gemini_dom_badge -> \($0.rawValue)" }
                 )
 
             case .authRequired:
@@ -670,6 +772,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                         requiresAuth: true
                     )
                 }
+                let detectedPlan = await detectPlanAfterPageLoad(rawPayload: rawPayload)
                 let httpNote = lastObservedHTTPStatus.flatMap { $0 != 200 ? "HTTP \($0)" : nil }
                 lastGraphQLInterceptSummary = formattedEndpointSummary(prefix: "no_quota_on_gemini")
                 return FetchOutcome(
@@ -677,7 +780,9 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                     redactedDiagnostic: lastRedactedStructure,
                     errorDetail: httpNote ?? "Unsupported Gemini usage structure",
                     hitRateLimit: false,
-                    requiresAuth: false
+                    requiresAuth: false,
+                    detectedPlan: detectedPlan,
+                    redactedPlanDiagnostic: detectedPlan.map { "gemini_dom_badge -> \($0.rawValue)" }
                 )
 
             case .rateLimited:
@@ -696,6 +801,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                 )
 
             case .parseError(let reason):
+                let detectedPlan = await detectPlanAfterPageLoad(rawPayload: rawPayload)
                 let httpNote = lastObservedHTTPStatus.flatMap { $0 != 200 ? "HTTP \($0)" : nil }
                 if lastGraphQLInterceptSummary == nil || lastGraphQLInterceptSummary == "loading" {
                     lastGraphQLInterceptSummary = formattedEndpointSummary(prefix: "parse_error")
@@ -705,10 +811,30 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                     redactedDiagnostic: lastRedactedStructure,
                     errorDetail: httpNote ?? reason,
                     hitRateLimit: false,
-                    requiresAuth: false
+                    requiresAuth: false,
+                    detectedPlan: detectedPlan,
+                    redactedPlanDiagnostic: detectedPlan.map { "gemini_dom_badge -> \($0.rawValue)" }
                 )
             }
         }
+    }
+
+    private func detectPlanAfterPageLoad(rawPayload: String) async -> SubscriptionPlanPreset? {
+        if let jsonDetected = SubscriptionTierDetector.detectFromJSON(data: Data(rawPayload.utf8), endpointHint: "gemini_graphql")?.plan {
+            return jsonDetected
+        }
+        guard let webView = hiddenWebView else {
+            return SubscriptionTierDetector.detectFromDOMText(rawPayload)
+        }
+        if let host = webView.url?.host?.lowercased(),
+           host == "accounts.google.com" || host.hasSuffix(".accounts.google.com") {
+            return nil
+        }
+        if let rawSnippets = try? await webView.evaluateJavaScript(Self.planBadgeExtractionScript) as? [String],
+           let domPlan = SubscriptionTierDetector.detectFromDOMBadgeSnippets(rawSnippets) {
+            return domPlan
+        }
+        return nil
     }
 
     func loadUsagePageText(url: URL) async -> Result<String, Error> {
