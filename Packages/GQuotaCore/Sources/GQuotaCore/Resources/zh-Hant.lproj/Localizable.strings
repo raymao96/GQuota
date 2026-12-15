@@ -245,8 +245,8 @@
 "dashboard.sessions.highlights_title" = "任務重點";
 "dashboard.sessions.no_summary" = "此工作階段在本機尚無可讀取的標題與摘要。";
 "dashboard.sessions.call_timeline_title" = "呼叫明細";
-"dashboard.sessions.show_all_calls" = "展開全部";
-"dashboard.sessions.collapse_calls" = "收合";
+"dashboard.sessions.show_all_calls" = "顯示全部";
+"dashboard.sessions.collapse_calls" = "摺疊";
 "dashboard.sessions.no_call_details" = "此快取記錄尚未包含逐次呼叫明細，請點擊右上角「重新掃描」補齊。";
 "dashboard.sessions.copy_id_help" = "複製 Session ID";
 "dashboard.sessions.id_copied" = "已複製";

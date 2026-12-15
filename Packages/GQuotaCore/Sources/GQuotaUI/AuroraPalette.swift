@@ -21,8 +21,8 @@ public enum AuroraPalette {
         case .light:
             return LinearGradient(
                 colors: [
-                    Color(red: 0.965, green: 0.975, blue: 0.992),
-                    Color(red: 0.935, green: 0.950, blue: 0.978)
+                    Color(red: 0.961, green: 0.961, blue: 0.969), // #F5F5F7 neutral macOS light
+                    Color(red: 0.945, green: 0.945, blue: 0.953)  // #F1F1F3
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -30,8 +30,8 @@ public enum AuroraPalette {
         case .dark:
             return LinearGradient(
                 colors: [
-                    Color(red: 0.085, green: 0.102, blue: 0.145),
-                    Color(red: 0.062, green: 0.075, blue: 0.110)
+                    Color(red: 0.118, green: 0.118, blue: 0.125), // #1E1E20 neutral macOS graphite
+                    Color(red: 0.098, green: 0.098, blue: 0.106)  // #19191B
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -44,31 +44,31 @@ public enum AuroraPalette {
     public static func cardFill(for scheme: ColorScheme) -> Color {
         switch scheme {
         case .light:
-            return Color.white.opacity(0.84)
+            return Color.white.opacity(0.92)
         case .dark:
-            return Color(red: 0.125, green: 0.150, blue: 0.205).opacity(0.86)
+            return Color(red: 0.149, green: 0.149, blue: 0.157).opacity(0.94) // #262628 neutral graphite
         @unknown default:
-            return Color.white.opacity(0.84)
+            return Color.white.opacity(0.92)
         }
     }
 
     public static func cardBorder(for scheme: ColorScheme) -> Color {
         switch scheme {
         case .light:
-            return Color.black.opacity(0.08)
+            return Color.black.opacity(0.065)
         case .dark:
-            return Color.white.opacity(0.11)
+            return Color.white.opacity(0.085)
         @unknown default:
-            return Color.black.opacity(0.08)
+            return Color.black.opacity(0.065)
         }
     }
 
     public static func trackFill(for scheme: ColorScheme) -> Color {
         switch scheme {
         case .light:
-            return Color(red: 0.87, green: 0.89, blue: 0.93).opacity(0.72)
+            return Color.black.opacity(0.075)
         case .dark:
-            return Color.white.opacity(0.11)
+            return Color.white.opacity(0.10)
         @unknown default:
             return Color.gray.opacity(0.25)
         }
@@ -76,18 +76,18 @@ public enum AuroraPalette {
 
     public static func primaryText(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.95, green: 0.97, blue: 1.0)
-            : Color(red: 0.10, green: 0.13, blue: 0.20)
+            ? Color(red: 0.945, green: 0.945, blue: 0.953)
+            : Color(red: 0.114, green: 0.114, blue: 0.122)
     }
 
     public static func secondaryText(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.68, green: 0.73, blue: 0.82)
-            : Color(red: 0.40, green: 0.45, blue: 0.54)
+            ? Color(red: 0.635, green: 0.635, blue: 0.655)
+            : Color(red: 0.427, green: 0.427, blue: 0.451)
     }
 
     public static func dividerColor(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)
     }
 
     // MARK: - Pool Gradients

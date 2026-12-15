@@ -115,8 +115,8 @@ public struct DashboardMonthlyView: View {
                                     )
                                     .foregroundStyle(
                                         hoveredMonthKey == slot.monthKey
-                                            ? DashboardPalette.antigravityTeal
-                                            : DashboardPalette.geminiIndigo
+                                            ? DashboardPalette.antigravityGradient(for: colorScheme, vertical: true)
+                                            : DashboardPalette.geminiGradient(for: colorScheme, vertical: true)
                                     )
                                     .cornerRadius(5)
                                 }
@@ -146,7 +146,7 @@ public struct DashboardMonthlyView: View {
                                                 .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                                             Text(TokenCostEstimator.formatUSD(hoveredSlot.estimatedCostUSD))
                                                 .fontWeight(.bold)
-                                                .foregroundStyle(DashboardPalette.antigravityTeal)
+                                                .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                                         }
                                         .font(.system(size: 11, design: .rounded))
                                         .monospacedDigit()
@@ -280,7 +280,7 @@ public struct DashboardMonthlyView: View {
                 .frame(width: 82, alignment: .trailing)
             Text(TokenCostEstimator.formatUSD(item.estimatedCostUSD))
                 .fontWeight(.bold)
-                .foregroundStyle(DashboardPalette.antigravityTeal)
+                .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                 .frame(width: 82, alignment: .trailing)
             Text(item.topModelName ?? "—")
                 .font(.system(size: 11.5))

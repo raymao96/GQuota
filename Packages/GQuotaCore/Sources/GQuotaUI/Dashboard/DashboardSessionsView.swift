@@ -20,6 +20,9 @@ public struct DashboardSessionsView: View {
     @State private var selectedSessionId: String?
     @State private var copiedSessionId: String?
     @State private var isCallTimelineExpanded: Bool = false
+    #if canImport(AppKit)
+    @State private var preferredScrollerStyle: NSScroller.Style = NSScroller.preferredScrollerStyle
+    #endif
 
     private enum SortOrder: CaseIterable, Identifiable {
         case recent
@@ -156,13 +159,15 @@ public struct DashboardSessionsView: View {
                     .frame(minWidth: 310, maxWidth: 360)
 
                     // Right detail inspector
-                    DashboardBentoCard(padding: 15) {
+                    DashboardBentoCard(padding: 0) {
                         if let active = activeSelection(in: filtered) {
                             sessionInspector(active)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         } else {
                             Text(GQuotaL10n.string(.dashboardSessionEmpty, language: lang))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
+                                .padding(15)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
@@ -226,7 +231,7 @@ public struct DashboardSessionsView: View {
                 Text(TokenCostEstimator.formatUSD(session.estimatedCostUSD))
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(DashboardPalette.antigravityTeal)
+                    .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
             }
 
             HStack(spacing: 6) {
@@ -266,12 +271,27 @@ public struct DashboardSessionsView: View {
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
+    private var legacyScrollerReserveWidth: CGFloat {
+        guard scrollEnabled else { return 0 }
+        #if canImport(AppKit)
+        guard preferredScrollerStyle == .legacy else { return 0 }
+        return ceil(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)) + 1
+        #else
+        return 0
+        #endif
+    }
+
     private func sessionInspector(_ session: SessionTokenRecord) -> some View {
         let avgCallCost = session.callCount > 0 ? session.estimatedCostUSD / Double(session.callCount) : 0
         let isCopied = copiedSessionId == session.sessionId
+        let reserveWidth = legacyScrollerReserveWidth
 
-        return DashboardScrollContainer {
-            VStack(alignment: .leading, spacing: 10) {
+        return GeometryReader { outer in
+            let fixedContentWidth = max(0, outer.size.width - reserveWidth)
+
+            DashboardScrollContainer {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(session.sessionTitle ?? session.projectName)
@@ -282,24 +302,29 @@ public struct DashboardSessionsView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "folder.fill")
                                     .font(.system(size: 10))
+                                    .foregroundStyle(DashboardPalette.geminiIndigo)
                                 Text(session.projectName)
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(AuroraPalette.trackFill(for: colorScheme).opacity(0.55))
-                            )
+
+                            Text("·")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.6))
 
                             Text(session.modelName)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                                 .lineLimit(1)
 
-                            StatusBadgeCapsule(label: session.source.uppercased(), tint: DashboardPalette.geminiIndigo)
+                            Text("·")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.6))
+
+                            Text(session.source.uppercased())
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                         }
                         HStack(spacing: 8) {
                             HStack(spacing: 4) {
@@ -320,7 +345,7 @@ public struct DashboardSessionsView: View {
                                     Text(isCopied ? GQuotaL10n.string(.dashboardSessionIDCopied, language: lang) : shortSessionId(session.sessionId))
                                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                 }
-                                .foregroundStyle(isCopied ? DashboardPalette.antigravityTeal : AuroraPalette.secondaryText(for: colorScheme))
+                                .foregroundStyle(isCopied ? DashboardPalette.antigravityText(for: colorScheme) : AuroraPalette.secondaryText(for: colorScheme))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(
@@ -335,12 +360,12 @@ public struct DashboardSessionsView: View {
                     Spacer(minLength: 12)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(TokenCostEstimator.formatUSD(session.estimatedCostUSD))
-                            .font(.system(size: 23, weight: .bold, design: .rounded))
+                            .font(.system(size: 26, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                            .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                             .fixedSize()
                         Text("USD")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
                             .fixedSize()
                     }
@@ -404,8 +429,23 @@ public struct DashboardSessionsView: View {
                         .font(.system(size: 10.5))
                 }
                 .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.78))
+                    }
+                    .padding(.top, 15)
+                    .padding(.bottom, 15)
+                    .padding(.leading, 15)
+                    .padding(.trailing, reserveWidth > 0 ? 8 : 15)
+                    .frame(width: fixedContentWidth, alignment: .topLeading)
+
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        #if canImport(AppKit)
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            preferredScrollerStyle = NSScroller.preferredScrollerStyle
+        }
+        #endif
     }
 
     private func defaultPreviewCallCount(for session: SessionTokenRecord) -> Int {
@@ -443,12 +483,6 @@ public struct DashboardSessionsView: View {
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(AuroraPalette.trackFill(for: colorScheme).opacity(0.55))
-                        )
                 }
                 Spacer()
                 if canToggle {
@@ -629,7 +663,7 @@ public struct DashboardSessionsView: View {
                 Text(TokenCostEstimator.formatUSD(call.estimatedCostUSD))
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(DashboardPalette.antigravityTeal)
+                    .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
             }
 
             HStack(spacing: 10) {
@@ -678,20 +712,20 @@ public struct DashboardSessionsView: View {
 
     private func tokenSegmentedBar(_ session: SessionTokenRecord) -> some View {
         let total = max(1, session.totalTokens)
-        let segments: [(Double, Color)] = [
-            (Double(session.inputTokens) / Double(total), DashboardPalette.geminiIndigo),
-            (Double(session.cacheReadTokens) / Double(total), DashboardPalette.antigravityTeal),
-            (Double(session.outputTokens + session.thinkingTokens) / Double(total), DashboardPalette.outputLavender),
-            (Double(session.cacheWriteTokens) / Double(total), DashboardPalette.costAmber)
+        let segments: [(Double, LinearGradient)] = [
+            (Double(session.inputTokens) / Double(total), DashboardPalette.geminiGradient(for: colorScheme)),
+            (Double(session.cacheReadTokens) / Double(total), DashboardPalette.antigravityGradient(for: colorScheme)),
+            (Double(session.outputTokens + session.thinkingTokens) / Double(total), DashboardPalette.outputGradient(for: colorScheme)),
+            (Double(session.cacheWriteTokens) / Double(total), DashboardPalette.costAmberGradient(for: colorScheme))
         ]
 
         return GeometryReader { geo in
             HStack(spacing: 2) {
                 ForEach(0..<segments.count, id: \.self) { idx in
-                    let (ratio, color) = segments[idx]
+                    let (ratio, gradient) = segments[idx]
                     if ratio > 0.005 {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(color)
+                            .fill(gradient)
                             .frame(width: max(4, geo.size.width * ratio - 2))
                     }
                 }

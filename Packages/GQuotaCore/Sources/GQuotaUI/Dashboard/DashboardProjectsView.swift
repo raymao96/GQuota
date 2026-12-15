@@ -72,9 +72,6 @@ public struct DashboardProjectsView: View {
                     Text(GQuotaL10n.format(.dashboardProjectSessionsFormat, language: lang, project.sessionCount))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(AuroraPalette.trackFill(for: colorScheme).opacity(0.6)))
 
                     Spacer()
 
@@ -103,7 +100,7 @@ public struct DashboardProjectsView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(AuroraPalette.trackFill(for: colorScheme))
                         Capsule()
-                            .fill(DashboardPalette.geminiIndigo)
+                            .fill(DashboardPalette.geminiGradient(for: colorScheme))
                             .frame(width: max(4, geo.size.width * project.costShareRatio))
                     }
                 }

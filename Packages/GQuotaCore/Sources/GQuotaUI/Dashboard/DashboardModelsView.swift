@@ -48,8 +48,8 @@ public struct DashboardModelsView: View {
                                 )
                                 .foregroundStyle(
                                     item.modelName.lowercased().contains("claude")
-                                        ? DashboardPalette.outputLavender
-                                        : DashboardPalette.geminiIndigo
+                                        ? DashboardPalette.outputGradient(for: colorScheme)
+                                        : DashboardPalette.geminiGradient(for: colorScheme)
                                 )
                                 .cornerRadius(5)
                             }
@@ -99,9 +99,6 @@ public struct DashboardModelsView: View {
                 Text(GQuotaL10n.format(.dashboardModelCallsFormat, language: lang, item.callCount))
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(AuroraPalette.trackFill(for: colorScheme).opacity(0.6)))
 
                 if !item.isPriced || item.unpricedTokens > 0 {
                     StatusBadgeCapsule(
@@ -137,7 +134,7 @@ public struct DashboardModelsView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(AuroraPalette.trackFill(for: colorScheme))
                     Capsule()
-                        .fill(DashboardPalette.antigravityTeal)
+                        .fill(DashboardPalette.antigravityGradient(for: colorScheme))
                         .frame(width: max(4, geo.size.width * item.costShareRatio))
                 }
             }
