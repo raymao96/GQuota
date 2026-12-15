@@ -59,7 +59,7 @@
 "popover.status.active" = "Signed In";
 "popover.status.local_only" = "Local Mode";
 "popover.unauth.title" = "Connect Google Account";
-"popover.unauth.body" = "Sign in once with Google to view both Gemini and Antigravity quota.";
+"popover.unauth.body" = "Sign in to sync Gemini & Antigravity quotas.";
 "popover.local_summary.title" = "Local Usage Summary";
 "popover.local_summary.today" = "Today";
 "popover.local_summary.week" = "This Week";
@@ -252,7 +252,7 @@
 "dashboard.sessions.id_copied" = "Copied";
 "dashboard.sessions.empty" = "No sessions in the selected range";
 "dashboard.auth_guide.title" = "Local Antigravity Folder Access Required";
-"dashboard.auth_guide.body" = "Grant read-only access to ~/.gemini/antigravity to analyze sessions, models, and daily token usage.";
+"dashboard.auth_guide.body" = "Allow read-only access to ~/.gemini/antigravity.";
 "dashboard.auth_guide.cta" = "Authorize Folder...";
 "dashboard.models.unpriced_note_format" = "Unpriced: %@ tokens";
 "dashboard.models.calls_format" = "%d calls";

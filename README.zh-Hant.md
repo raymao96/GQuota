@@ -4,7 +4,7 @@
 
 # GQuota
 
-**原生 macOS 選單列工具與桌面 Widget，即時追蹤 Gemini 與 Antigravity 的 5 小時與週額度 — 本機優先、唯讀、重視隱私。**
+**原生 macOS 選單列與深度版 Dashboard 工具，即時追蹤 Gemini 與 Antigravity 的 5 小時／每週額度、本機 Token 用量、API 換算金額與訂閱回本分析 — 本機優先、唯讀、重視隱私。**
 
 [![Release](https://img.shields.io/github/v/release/raymao96/GQuota?style=flat-square&color=4f6ef7)](https://github.com/raymao96/GQuota/releases)
 [![Platform](https://img.shields.io/badge/macOS-14.0%2B%20(Universal)-black?style=flat-square&logo=apple)](https://github.com/raymao96/GQuota/releases)
@@ -19,34 +19,70 @@
 
 ## 核心功能
 
-- **雙池額度監控**：同時掌握 **Gemini** 與 **Antigravity** 的 5 小時（`5H`）與每週（`WEEK`）額度，並提供重置倒數與消耗節奏標記。
-- **原生選單列與桌面 Widget**：以 SwiftUI / WidgetKit 原生打造，支援選單列 Spark Ring 狀態環（可選擇顯示百分比）與多種尺寸桌面 Widget。
-- **彈性視覺風格**：自由切換 **圓環（Rings）** 與 **進度條（Bars）** 樣式、**剩餘 / 已用** 顯示模式，以及 **淺色 / 深色 / 跟隨系統** 主題。
-- **選用本機 Token 統計**：經使用者手動授權資料夾後，以唯讀方式顯示 Antigravity 今日與本週本機 Token 用量。
-- **多語系介面**：內建 English、繁體中文、简体中文。
-- **Universal 原生支援**：支援 macOS 14.0 Sonoma 以上版本，完整相容 Apple Silicon（`arm64`）與 Intel（`x86_64`）。
+- **即時額度與重置追蹤**：同時掌握 **Gemini** 與 **Antigravity** 的 5 小時（`5H`）與每週（`WEEK`）額度，提供重置倒數、每週消耗節奏曲線與重置時間軸。
+- **深度版主視窗 Dashboard**：按下 `⌘D` 或從選單列／Dock 開啟完整桌面主視窗，包含 **即時概況**、**額度與重置**，以及 **5 大深度分析頁面**：**依工作階段**、**依模型**、**依專案**、**依日期（用量熱力圖）** 與 **依月份**。
+- **本機 Token 增量解析與訂閱回本分析**：經使用者授權後以唯讀方式增量解析本機 Antigravity 用量紀錄（**免登入 Google 也能以純本機模式使用**），自動換算 API 金額（USD）、偵測訂閱方案並繪製滾動區間的訂閱成本效益與回本曲線。
+- **選單列＋Dock 雙棲與 7 款自訂圖示**：提供輕量選單列 Spark Ring 狀態環（支援 **圓環 / 進度條** 彈窗樣式、**剩餘 / 已用** 顯示模式與 **淺色 / 深色 / 跟隨系統** 主題），並支援 **保留在 Dock 上**、原生 **登入時啟動**，以及 **7 款自訂 Dock 圖示** 即時切換。
+- **Sparkle 2 自動更新與三語系介面**：內建 Sparkle 2 軟體內自動更新與 English、繁體中文、简体中文三語系，提供原生 Universal 二進位檔（`arm64` + `x86_64`），相容 macOS 14.0 Sonoma 以上版本。
 
 ## 介面預覽
+
+### 深度版 Dashboard 主視窗
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/menubar_popover_rings_dark_zh_hant.png" alt="選單列彈窗 - 圓環（深色）" width="340" /><br />
-      <sub><b>選單列彈窗 — 圓環樣式（深色）</b></sub>
+      <img src="docs/previews/dashboard_overview_light_zh_hant.png" alt="深度版 Dashboard - 即時概況（淺色）" width="460" /><br />
+      <sub><b>即時概況（淺色）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/menubar_popover_bars_light_zh_hant.png" alt="選單列彈窗 - 進度條（淺色）" width="340" /><br />
-      <sub><b>選單列彈窗 — 進度條樣式（淺色）</b></sub>
+      <img src="docs/previews/dashboard_overview_breakeven_light_zh_hant.png" alt="深度版 Dashboard - 訂閱成本效益與回本分析" width="460" /><br />
+      <sub><b>訂閱成本效益與回本分析</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/style_a_rings_large_dark.png" alt="桌面 Widget - 圓環（深色）" width="340" /><br />
-      <sub><b>桌面 Widget — 圓環樣式（深色）</b></sub>
+      <img src="docs/previews/dashboard_quotas_resets_light_zh_hant.png" alt="深度版 Dashboard - 額度與重置" width="460" /><br />
+      <sub><b>額度與重置（消耗曲線與重置紀錄）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/style_b_bars_widget_dark.png" alt="桌面 Widget - 進度條（深色）" width="340" /><br />
-      <sub><b>桌面 Widget — 進度條樣式（深色）</b></sub>
+      <img src="docs/previews/dashboard_sessions_light_zh_hant.png" alt="深度版 Dashboard - 依工作階段" width="460" /><br />
+      <sub><b>依工作階段（工作內容摘要與呼叫明細）</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/previews/dashboard_models_light_en.png" alt="深度版 Dashboard - 依模型" width="460" /><br />
+      <sub><b>依模型（Token 與 API 金額分布）</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/previews/dashboard_projects_light_zh_hans.png" alt="深度版 Dashboard - 依專案" width="460" /><br />
+      <sub><b>依專案</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/previews/dashboard_daily_heatmap_dark_zh_hant.png" alt="深度版 Dashboard - 依日期熱力圖（深色）" width="460" /><br />
+      <sub><b>依日期 — 用量熱力圖（深色）</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/previews/dashboard_monthly_dark_zh_hant.png" alt="深度版 Dashboard - 依月份（深色）" width="460" /><br />
+      <sub><b>依月份（全年 12 個月統計）</b></sub>
+    </td>
+  </tr>
+</table>
+
+### 選單列彈窗
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/previews/menubar_popover_rings_dark_zh_hant.png" alt="選單列彈窗 - 圓環樣式（深色）" width="340" /><br />
+      <sub><b>選單列彈窗 — 圓環樣式（深色）</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/previews/menubar_popover_bars_light_zh_hant.png" alt="選單列彈窗 - 進度條樣式（淺色）" width="340" /><br />
+      <sub><b>選單列彈窗 — 進度條樣式（淺色）</b></sub>
     </td>
   </tr>
 </table>
@@ -55,7 +91,7 @@
 
 1. 前往 [GitHub Releases](https://github.com/raymao96/GQuota/releases) 下載最新版本的 `GQuota-v*-macOS.dmg`。
 2. 開啟 `.dmg` 後，將 **GQuota.app** 拖曳至 **應用程式（Applications）** 資料夾。
-3. 啟動 **GQuota**（會常駐於上方選單列，不會佔用 Dock）。
+3. 啟動 **GQuota**（安裝後預設開啟「保留在 Dock 上」，會自動顯示深度版 Dashboard 並同時常駐於 Dock 與選單列；也可於設定關閉改為純選單列模式，隨時按 `⌘D` 開啟 Dashboard；後續版本可直接透過內建 Sparkle 2 自動更新）。
 
 ### 首次開啟說明（macOS Gatekeeper 警告）
 
@@ -76,9 +112,9 @@ shasum -a 256 -c GQuota-v*-macOS.dmg.sha256
 
 ## 隱私與安全
 
-- **本機優先、無後端伺服器**：所有額度查詢皆由你的 Mac 直接連線至 Google 官方端點，不經任何第三方中繼伺服器，也沒有任何遙測或追蹤碼。
-- **純唯讀設計**：額度查詢與選用的本機 Token 解析均為唯讀操作。
-- **App Sandbox 保護**：於 macOS 沙盒環境中執行；讀取本機目錄需由使用者透過 macOS Security-Scoped Bookmarks 明確授權。
+- **本機優先、無後端伺服器**：所有額度查詢皆由你的 Mac 直接連線至 Google 官方端點（也支援完全不登入的 **純本機模式**），不經任何第三方中繼伺服器，也沒有任何遙測或追蹤碼。
+- **純唯讀與脫敏診斷**：額度查詢與本機 Token 解析均為唯讀操作；匯出診斷報告時會自動移除 Cookie、憑證、Email、對話內容與使用者真實本機路徑。
+- **乾淨的 App Sandbox**：於 macOS 沙盒環境中執行並移除 App Group 以消除多餘 TCC 權限彈窗；讀取本機目錄需由使用者透過 macOS Security-Scoped Bookmarks 明確授權。
 - **公開透明建置**：所有 Release 皆由 [GitHub Actions](.github/workflows/release-mac.yml) 公開自動跑測試、編譯並打包。
 
 ## 從原始碼建置

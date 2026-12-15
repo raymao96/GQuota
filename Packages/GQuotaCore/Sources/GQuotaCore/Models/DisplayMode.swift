@@ -230,7 +230,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
         menuBarFocus: MenuBarPoolFocus = .geminiFiveHour,
         showMenuBarPercentage: Bool = false,
         notifyOnUnexpectedReset: Bool = true,
-        showInDock: Bool = false,
+        showInDock: Bool = true,
         dockIconStyle: DockIconStyle = .classic,
         subscriptionPlan: SubscriptionPlanPreset = .googleAIPro,
         subscriptionMonthlyFeeUSD: Double = 19.99,
@@ -281,7 +281,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
         }
         self.showMenuBarPercentage = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarPercentage) ?? false
         self.notifyOnUnexpectedReset = try container.decodeIfPresent(Bool.self, forKey: .notifyOnUnexpectedReset) ?? true
-        self.showInDock = try container.decodeIfPresent(Bool.self, forKey: .showInDock) ?? false
+        self.showInDock = try container.decodeIfPresent(Bool.self, forKey: .showInDock) ?? true
         self.dockIconStyle = try container.decodeIfPresent(DockIconStyle.self, forKey: .dockIconStyle) ?? .classic
         let decodedPlan = try container.decodeIfPresent(SubscriptionPlanPreset.self, forKey: .subscriptionPlan) ?? .googleAIPro
         self.subscriptionPlan = decodedPlan

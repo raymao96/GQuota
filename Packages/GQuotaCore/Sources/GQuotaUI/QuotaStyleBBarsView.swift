@@ -170,8 +170,7 @@ public struct StyleBPoolCardView: View {
 
             if isInitialLoading {
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    PureLoadingSpinner(size: 13, tint: AuroraPalette.secondaryText(for: scheme))
                     Text(GQuotaL10n.string(.uiUpdatingData, language: lang))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AuroraPalette.secondaryText(for: scheme))

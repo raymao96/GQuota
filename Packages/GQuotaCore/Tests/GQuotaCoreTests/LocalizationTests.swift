@@ -138,15 +138,15 @@ final class LocalizationTests: XCTestCase {
         )
         XCTAssertEqual(
             GQuotaL10n.string(.popoverUnauthBody, language: .zhHant),
-            "登入一次 Google 帳號，即可同時查看 Gemini 與 Antigravity 額度。"
+            "登入即可同步 Gemini 與 Antigravity 額度。"
         )
         XCTAssertEqual(
             GQuotaL10n.string(.popoverUnauthBody, language: .zhHans),
-            "登录一次 Google 账号，即可同时查看 Gemini 与 Antigravity 配额。"
+            "登录即可同步 Gemini 与 Antigravity 配额。"
         )
         XCTAssertEqual(
             GQuotaL10n.string(.popoverUnauthBody, language: .en),
-            "Sign in once with Google to view both Gemini and Antigravity quota."
+            "Sign in to sync Gemini & Antigravity quotas."
         )
         XCTAssertEqual(GQuotaL10n.string(.uiUpdatingData, language: .zhHant), "正在更新資料...")
         XCTAssertEqual(GQuotaL10n.string(.uiUpdatingData, language: .zhHans), "正在更新数据...")

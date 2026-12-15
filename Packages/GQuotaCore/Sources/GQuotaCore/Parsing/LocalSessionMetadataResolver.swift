@@ -315,9 +315,14 @@ public enum LocalSessionMetadataResolver {
             }
         }
 
-        // 2. Artifact Markdown files (`task.md`, `implementation_plan.md`, `walkthrough.md`)
-        let markdownNames = ["task.md", "implementation_plan.md", "walkthrough.md"]
-        for mdName in markdownNames {
+        // 2. Artifact Markdown files (`task.md`, `implementation_plan.md`, `walkthrough.md`, then any other top-level `.md`)
+        let priorityMarkdownNames = ["task.md", "implementation_plan.md", "walkthrough.md"]
+        let prioritySet = Set(priorityMarkdownNames)
+        let extraMarkdownNames = topEntries
+            .map(\.lastPathComponent)
+            .filter { $0.lowercased().hasSuffix(".md") && !prioritySet.contains($0) }
+            .sorted()
+        for mdName in priorityMarkdownNames + extraMarkdownNames {
             let mdURL = sessionDir.appendingPathComponent(mdName, isDirectory: false)
             guard fileManager.fileExists(atPath: mdURL.path),
                   let data = readSmallFile(at: mdURL, maxBytes: 262_144),
@@ -542,17 +547,53 @@ public enum LocalSessionMetadataResolver {
               let text = String(data: data, encoding: .utf8) else {
             return nil
         }
+        if let rawQuoted = extractPbtxtQuotedString(field: "title", from: text) {
+            let unescaped = decodePbtxtEscapes(rawQuoted)
+            if let cleaned = nonEmpty(unescaped) {
+                return truncateSingleLine(cleaned, maxLength: 80)
+            }
+        }
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("title:") else { continue }
-            var value = String(trimmed.dropFirst("title:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2 {
-                value = String(value.dropFirst().dropLast())
-            }
+            let value = String(trimmed.dropFirst("title:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.hasPrefix("\"") else { continue }
             let unescaped = decodePbtxtEscapes(value)
             if let cleaned = nonEmpty(unescaped) {
                 return truncateSingleLine(cleaned, maxLength: 80)
             }
+        }
+        return nil
+    }
+
+    /// Extracts the quoted string value for a pbtxt field (e.g. `title: "My Title" last_user_view_time:{...}`),
+    /// stopping cleanly at the first unescaped closing quote so trailing inline fields never leak.
+    private static func extractPbtxtQuotedString(field: String, from text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9_])" + NSRegularExpression.escapedPattern(for: field) + "\\s*:\\s*\"", options: []) else {
+            return nil
+        }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: nsRange),
+              let matchRange = Range(match.range, in: text) else {
+            return nil
+        }
+        var cursor = matchRange.upperBound
+        var escaped = false
+        var captured = ""
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            if escaped {
+                captured.append("\\")
+                captured.append(ch)
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "\"" {
+                return captured
+            } else {
+                captured.append(ch)
+            }
+            cursor = text.index(after: cursor)
         }
         return nil
     }
@@ -585,20 +626,46 @@ public enum LocalSessionMetadataResolver {
     private static func extractMarkdownListItem(from line: String) -> String? {
         let checklistPrefixes = ["- [x] ", "- [X] ", "- [/] ", "- [ ] ", "* [x] ", "* [X] ", "* [ ] "]
         for prefix in checklistPrefixes where line.hasPrefix(prefix) {
-            let body = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawBody = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = stripInlineMarkdown(rawBody)
             guard !body.isEmpty else { return nil }
             let isDone = prefix.contains("x") || prefix.contains("X")
             return isDone ? "✓ \(body)" : body
         }
         if line.hasPrefix("- ") || line.hasPrefix("* ") {
-            let body = String(line.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawBody = String(line.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = stripInlineMarkdown(rawBody)
             return body.isEmpty ? nil : body
         }
         if let dotRange = line.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
-            let body = String(line[dotRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawBody = String(line[dotRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = stripInlineMarkdown(rawBody)
             return body.isEmpty ? nil : body
         }
         return nil
+    }
+
+    /// Removes common inline Markdown formatting (`[label](url)`, `**bold**`, `__bold__`,
+    /// `~~strike~~`, and `` `code` ``) so highlights render as clean readable text.
+    public static func stripInlineMarkdown(_ raw: String) -> String {
+        var text = raw
+        let patterns: [(String, String)] = [
+            (#"\[([^\]\n]+)\]\([^\)\n]+\)"#, "$1"),
+            (#"\[([^\]\n]+)\]\([^\)\n]*$"#, "$1"),
+            (#"\*\*([^\*\n]+)\*\*"#, "$1"),
+            (#"__([^_\n]+)__"#, "$1"),
+            (#"~~([^~\n]+)~~"#, "$1"),
+            (#"`([^`\n]+)`"#, "$1")
+        ]
+        for (pattern, template) in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+            }
+        }
+        text = text.replacingOccurrences(of: "**", with: "")
+        text = text.replacingOccurrences(of: "`", with: "")
+        return collapseWhitespace(text)
     }
 
     private static func extractBulletHighlights(

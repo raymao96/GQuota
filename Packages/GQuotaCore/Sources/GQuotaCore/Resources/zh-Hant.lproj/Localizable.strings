@@ -59,7 +59,7 @@
 "popover.status.active" = "已登入";
 "popover.status.local_only" = "本機模式";
 "popover.unauth.title" = "連結您的 Google 帳號";
-"popover.unauth.body" = "登入一次 Google 帳號，即可同時查看 Gemini 與 Antigravity 額度。";
+"popover.unauth.body" = "登入即可同步 Gemini 與 Antigravity 額度。";
 "popover.local_summary.title" = "本機用量摘要";
 "popover.local_summary.today" = "今日 Token";
 "popover.local_summary.week" = "本週 Token";
@@ -252,7 +252,7 @@
 "dashboard.sessions.id_copied" = "已複製";
 "dashboard.sessions.empty" = "所選區間內尚無工作階段記錄";
 "dashboard.auth_guide.title" = "尚未授權本機 Antigravity 資料夾";
-"dashboard.auth_guide.body" = "請授權唯讀存取 ~/.gemini/antigravity，以分析工作階段、模型分布與每日用量。";
+"dashboard.auth_guide.body" = "授權唯讀存取 ~/.gemini/antigravity 以分析用量。";
 "dashboard.auth_guide.cta" = "前往授權資料夾...";
 "dashboard.models.unpriced_note_format" = "未計價：%@ Token";
 "dashboard.models.calls_format" = "%d 次呼叫";
