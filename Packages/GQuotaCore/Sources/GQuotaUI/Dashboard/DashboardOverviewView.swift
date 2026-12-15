@@ -183,9 +183,6 @@ public struct DashboardOverviewView: View {
         return DashboardBentoCard(padding: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 5) {
-                    Image(systemName: "dollarsign.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DashboardPalette.antigravityTeal)
                     Text(GQuotaL10n.format(.dashboardEstCostTitleFormat, language: lang, rangeLabel))
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
@@ -198,38 +195,27 @@ public struct DashboardOverviewView: View {
                         .accessibilityLabel(GQuotaL10n.string(.dashboardCostDisclaimer, language: lang))
                 }
 
-                HStack(alignment: .center, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(TokenCostEstimator.formatUSD(metrics.totalEstimatedCostUSD))
-                                .font(.system(size: 28, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                            Text("USD")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
-                                .lineLimit(1)
-                        }
-
-                        if isSubscriptionAvailable {
-                            subscriptionCostText(monthlyFeeUSD: data.bundle.preferences.subscriptionMonthlyFeeUSD)
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(TokenCostEstimator.formatUSD(metrics.totalEstimatedCostUSD))
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text("USD")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
+                            .lineLimit(1)
                     }
 
-                    Spacer(minLength: 4)
-
-                    if isSubscriptionAvailable && breakEvenSummary.monthlyFeeUSD > 0 {
-                        VStack(alignment: .trailing, spacing: 5) {
-                            roiStatusBadge(summary: breakEvenSummary)
-                            roiDeltaBadge(summary: breakEvenSummary)
-                        }
+                    if isSubscriptionAvailable {
+                        subscriptionCostText(monthlyFeeUSD: data.bundle.preferences.subscriptionMonthlyFeeUSD)
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                 }
 
@@ -269,16 +255,11 @@ public struct DashboardOverviewView: View {
 
         return DashboardBentoCard(padding: 12) {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: "chart.bar.xaxis")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(DashboardPalette.geminiIndigo)
-                    Text(GQuotaL10n.string(.dashboardOverviewTokensCacheTitle, language: lang))
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
+                Text(GQuotaL10n.string(.dashboardOverviewTokensCacheTitle, language: lang))
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(TokenFormatter.formatCompactCount(metrics.totalTokens))
@@ -302,17 +283,17 @@ public struct DashboardOverviewView: View {
                                 HStack(spacing: 1.5) {
                                     if totalInput > 0 {
                                         Rectangle()
-                                            .fill(DashboardPalette.geminiIndigo)
+                                            .fill(DashboardPalette.geminiGradient(for: colorScheme))
                                             .frame(width: max(3, width * (Double(totalInput) / Double(breakdownTotal))))
                                     }
                                     if totalCached > 0 {
                                         Rectangle()
-                                            .fill(DashboardPalette.antigravityTeal)
+                                            .fill(DashboardPalette.antigravityGradient(for: colorScheme))
                                             .frame(width: max(3, width * (Double(totalCached) / Double(breakdownTotal))))
                                     }
                                     if totalOutput > 0 {
                                         Rectangle()
-                                            .fill(DashboardPalette.outputLavender)
+                                            .fill(DashboardPalette.outputGradient(for: colorScheme))
                                             .frame(width: max(3, width * (Double(totalOutput) / Double(breakdownTotal))))
                                     }
                                 }
@@ -381,16 +362,11 @@ public struct DashboardOverviewView: View {
 
         return DashboardBentoCard(padding: 12) {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(DashboardPalette.geminiIndigo)
-                    Text(GQuotaL10n.string(.dashboardLocalWorkloadTitle, language: lang))
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
+                Text(GQuotaL10n.string(.dashboardLocalWorkloadTitle, language: lang))
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -437,9 +413,6 @@ public struct DashboardOverviewView: View {
         DashboardBentoCard(padding: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Image(systemName: "gauge.with.dots.needle.33percent")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(DashboardPalette.geminiIndigo)
                     Text(GQuotaL10n.string(.dashboardOverviewQuotaGlanceTitle, language: lang))
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
@@ -620,24 +593,6 @@ public struct DashboardOverviewView: View {
         ))
     }
 
-    @ViewBuilder
-    private func roiStatusBadge(summary: MonthlyBreakEvenSummary) -> some View {
-        if summary.monthlyFeeUSD > 0, let roi = summary.roiMultiple {
-            if roi >= 1.0 {
-                StatusBadgeCapsule(
-                    label: GQuotaL10n.format(.dashboardBreakEvenRoiFormat, language: lang, String(format: "%.1f", roi)),
-                    tint: DashboardPalette.antigravityTeal
-                )
-            } else {
-                let progress = min(99, max(0, Int((roi * 100).rounded())))
-                StatusBadgeCapsule(
-                    label: GQuotaL10n.format(.dashboardBreakEvenProgressFormat, language: lang, progress),
-                    tint: DashboardPalette.geminiIndigo
-                )
-            }
-        }
-    }
-
     private func subscriptionCostText(monthlyFeeUSD: Double) -> Text {
         let safeFee = monthlyFeeUSD.isFinite ? max(0, monthlyFeeUSD) : 0
         guard safeFee > 0 else {
@@ -645,27 +600,6 @@ public struct DashboardOverviewView: View {
         }
         let feeText = String(format: "$%.2f", safeFee)
         return Text(GQuotaL10n.format(.dashboardOverviewPlanCostFormat, language: lang, feeText))
-    }
-
-    private func roiDeltaBadge(summary: MonthlyBreakEvenSummary) -> some View {
-        let reached = summary.currentCumulativeUSD >= summary.monthlyFeeUSD
-        let label: String
-        if reached {
-            let saved = summary.currentCumulativeUSD - summary.monthlyFeeUSD
-            label = GQuotaL10n.format(.dashboardOverviewSavedFormat, language: lang, TokenCostEstimator.formatUSD(saved))
-        } else {
-            label = GQuotaL10n.format(.dashboardOverviewRemainingFormat, language: lang, TokenCostEstimator.formatUSD(summary.remainingToBreakEvenUSD))
-        }
-        return Text(label)
-            .font(.system(size: 10, weight: .medium, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.82))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(
-                Capsule()
-                    .fill(AuroraPalette.secondaryText(for: colorScheme).opacity(colorScheme == .dark ? 0.14 : 0.08))
-            )
     }
 
     private func compactLegendDot(label: String, color: Color) -> some View {
@@ -768,7 +702,7 @@ public struct DashboardOverviewView: View {
 
     @ViewBuilder
     private func breakEvenSummaryHeaderPills(summary: MonthlyBreakEvenSummary) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             legendDot(
                 label: "\(GQuotaL10n.string(.dashboardBreakEvenCumulativeLabel, language: lang)) \(TokenCostEstimator.formatUSD(summary.currentCumulativeUSD))",
                 color: DashboardPalette.antigravityTeal
@@ -779,25 +713,10 @@ public struct DashboardOverviewView: View {
                     label: "\(GQuotaL10n.string(.dashboardBreakEvenLineLabel, language: lang)) \(TokenCostEstimator.formatUSD(summary.monthlyFeeUSD))",
                     color: DashboardPalette.costAmber
                 )
-
-                roiStatusBadge(summary: summary)
-
-                if let reachedDay = summary.breakEvenDayNumber {
-                    StatusBadgeCapsule(
-                        label: GQuotaL10n.format(.dashboardBreakEvenReachedFormat, language: lang, reachedDay),
-                        tint: DashboardPalette.antigravityTeal
-                    )
-                } else {
-                    StatusBadgeCapsule(
-                        label: GQuotaL10n.format(.dashboardBreakEvenRemainingFormat, language: lang, TokenCostEstimator.formatUSD(summary.remainingToBreakEvenUSD)),
-                        tint: DashboardPalette.costAmber
-                    )
-                }
             } else {
-                StatusBadgeCapsule(
-                    label: GQuotaL10n.string(.dashboardBreakEvenFreePlan, language: lang),
-                    tint: DashboardPalette.antigravityTeal
-                )
+                Text(GQuotaL10n.string(.dashboardBreakEvenFreePlan, language: lang))
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
             }
         }
     }
@@ -820,19 +739,19 @@ public struct DashboardOverviewView: View {
                         x: .value("Date", bucket.dateKey),
                         y: .value("Tokens", bucket.inputTokens)
                     )
-                    .foregroundStyle(DashboardPalette.geminiIndigo)
+                    .foregroundStyle(DashboardPalette.geminiGradient(for: colorScheme, vertical: true))
 
                     BarMark(
                         x: .value("Date", bucket.dateKey),
                         y: .value("Tokens", bucket.cachedTokens)
                     )
-                    .foregroundStyle(DashboardPalette.antigravityTeal)
+                    .foregroundStyle(DashboardPalette.antigravityGradient(for: colorScheme, vertical: true))
 
                     BarMark(
                         x: .value("Date", bucket.dateKey),
                         y: .value("Tokens", bucket.outputTokens + bucket.thinkingTokens)
                     )
-                    .foregroundStyle(DashboardPalette.outputLavender)
+                    .foregroundStyle(DashboardPalette.outputGradient(for: colorScheme, vertical: true))
 
                     let scaledCost = (bucket.estimatedCostUSD / maxCost) * maxTokens
                     LineMark(
@@ -843,12 +762,14 @@ public struct DashboardOverviewView: View {
                     .foregroundStyle(DashboardPalette.costAmber)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
-                    PointMark(
-                        x: .value("Date", bucket.dateKey),
-                        y: .value("CostScaled", scaledCost)
-                    )
-                    .foregroundStyle(DashboardPalette.costAmber)
-                    .symbolSize(hoveredDateKey == bucket.dateKey ? 42 : 18)
+                    if hoveredDateKey == bucket.dateKey {
+                        PointMark(
+                            x: .value("Date", bucket.dateKey),
+                            y: .value("CostScaled", scaledCost)
+                        )
+                        .foregroundStyle(DashboardPalette.costAmber)
+                        .symbolSize(42)
+                    }
                 }
 
                 if let hoveredBucket {
@@ -998,8 +919,8 @@ public struct DashboardOverviewView: View {
                     .foregroundStyle(
                         LinearGradient(
                             colors: [
-                                DashboardPalette.antigravityTeal.opacity(0.32),
-                                DashboardPalette.antigravityTeal.opacity(0.03)
+                                DashboardPalette.antigravityTeal.opacity(0.20),
+                                DashboardPalette.antigravityTeal.opacity(0.02)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -1011,7 +932,7 @@ public struct DashboardOverviewView: View {
                         y: .value("Cumulative", point.cumulativeCostUSD)
                     )
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(DashboardPalette.antigravityTeal)
+                    .foregroundStyle(DashboardPalette.antigravityGradient(for: colorScheme))
                     .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
 
                     if hoveredBreakEvenDateKey == point.dateKey || point.dateKey == summary.breakEvenDateKey {
@@ -1033,12 +954,6 @@ public struct DashboardOverviewView: View {
                                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(DashboardPalette.costAmber)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill(AuroraPalette.cardFill(for: colorScheme).opacity(0.9))
-                                )
                         }
                 }
 
@@ -1067,7 +982,7 @@ public struct DashboardOverviewView: View {
                                 .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                             Text("\(GQuotaL10n.string(.dashboardBreakEvenCumulativeLabel, language: lang)) \(TokenCostEstimator.formatUSD(hoveredPoint.cumulativeCostUSD))")
                                 .fontWeight(.bold)
-                                .foregroundStyle(DashboardPalette.antigravityTeal)
+                                .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                         }
                         .font(.system(size: 11, design: .rounded))
                         .monospacedDigit()
@@ -1196,7 +1111,7 @@ public struct DashboardOverviewView: View {
                                         Capsule()
                                             .fill(AuroraPalette.trackFill(for: colorScheme))
                                         Capsule()
-                                            .fill(row.tint)
+                                            .fill(row.gradient)
                                             .frame(width: max(4, geo.size.width * QuotaWindow.clamp(row.share)))
                                     }
                                 }
@@ -1245,12 +1160,6 @@ public struct DashboardOverviewView: View {
                         .font(.system(size: 10.5, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule()
-                                .fill(AuroraPalette.trackFill(for: colorScheme).opacity(0.65))
-                        )
                         .lineLimit(1)
                     }
                 }
@@ -1271,26 +1180,17 @@ public struct DashboardOverviewView: View {
                     localActivityStatsFooter
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(GQuotaL10n.string(.dashboardLatestWeeklyResetLabel, language: lang))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(GQuotaL10n.string(.dashboardActivityResetHint, language: lang))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.72))
-                                .lineLimit(1)
-                        }
+                        Text(GQuotaL10n.string(.dashboardLatestWeeklyResetLabel, language: lang))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
+                            .lineLimit(1)
 
                         weeklyResetSummaryRow(
                             service: .gemini,
-                            tint: DashboardPalette.geminiIndigo,
                             resolution: weeklyResets.gemini
                         )
                         weeklyResetSummaryRow(
                             service: .antigravity,
-                            tint: DashboardPalette.costAmber,
                             resolution: weeklyResets.antigravity
                         )
                     }
@@ -1425,13 +1325,17 @@ public struct DashboardOverviewView: View {
 
     private func weeklyResetSummaryRow(
         service: PoolKind,
-        tint: Color,
         resolution: WeeklyResetDisplayResolution?
     ) -> some View {
-        HStack(spacing: 6) {
+        let markerTint = service == .gemini
+            ? DashboardPalette.geminiMarkerTint(for: colorScheme)
+            : DashboardPalette.antigravityText(for: colorScheme)
+
+        return HStack(spacing: 6) {
             Circle()
-                .fill(resolution == nil ? tint.opacity(0.45) : tint)
-                .frame(width: 6.5, height: 6.5)
+                .fill(markerTint)
+                .frame(width: 7, height: 7)
+                .opacity(resolution == nil ? 0.35 : 1.0)
 
             Text(service.displayName)
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
@@ -1454,15 +1358,17 @@ public struct DashboardOverviewView: View {
 
                 Spacer(minLength: 4)
 
-                StatusBadgeCapsule(
-                    label: GQuotaL10n.string(
-                        event.kind == .scheduled ? .dashboardResetScheduled : .dashboardResetUnexpected,
-                        language: lang
-                    ),
-                    tint: event.kind == .scheduled
-                        ? DashboardPalette.antigravityTeal
-                        : DashboardPalette.costAmber
-                )
+                if event.kind == .scheduled {
+                    SubtleMetadataTag(
+                        label: GQuotaL10n.string(.dashboardResetScheduled, language: lang),
+                        fontSize: 10
+                    )
+                } else {
+                    StatusBadgeCapsule(
+                        label: GQuotaL10n.string(.dashboardResetUnexpected, language: lang),
+                        tint: DashboardPalette.costAmber
+                    )
+                }
 
             case .inferred(_, let resetAt):
                 Text(QuotaResetDetector.formatSummaryTimestamp(resetAt))
@@ -1478,9 +1384,9 @@ public struct DashboardOverviewView: View {
 
                 Spacer(minLength: 4)
 
-                StatusBadgeCapsule(
+                SubtleMetadataTag(
                     label: GQuotaL10n.string(.dashboardResetInferred, language: lang),
-                    tint: AuroraPalette.secondaryText(for: colorScheme)
+                    fontSize: 10
                 )
 
             case nil:
@@ -1491,9 +1397,9 @@ public struct DashboardOverviewView: View {
 
                 Spacer(minLength: 4)
 
-                StatusBadgeCapsule(
+                SubtleMetadataTag(
                     label: GQuotaL10n.string(.dashboardNoWeeklyResetRecord, language: lang),
-                    tint: AuroraPalette.secondaryText(for: colorScheme)
+                    fontSize: 10
                 )
             }
         }
@@ -1506,20 +1412,23 @@ public struct DashboardOverviewView: View {
         let title: String
         let cost: Double
         let share: Double
-        let tint: Color
+        let gradient: LinearGradient
     }
 
     private func breakdownRows() -> [BreakdownRow] {
         switch breakdownDimension {
         case .projects:
+            let grad = AuroraPalette.primaryGradient(for: .gemini, scheme: colorScheme)
             return data.projectSummaries.map {
-                BreakdownRow(id: $0.id, title: $0.projectName, cost: $0.estimatedCostUSD, share: $0.costShareRatio, tint: DashboardPalette.geminiIndigo)
+                BreakdownRow(id: $0.id, title: $0.projectName, cost: $0.estimatedCostUSD, share: $0.costShareRatio, gradient: grad)
             }
         case .models:
+            let grad = AuroraPalette.primaryGradient(for: .antigravity, scheme: colorScheme)
             return data.modelSummaries.map {
-                BreakdownRow(id: $0.id, title: $0.modelName, cost: $0.estimatedCostUSD, share: $0.costShareRatio, tint: DashboardPalette.antigravityTeal)
+                BreakdownRow(id: $0.id, title: $0.modelName, cost: $0.estimatedCostUSD, share: $0.costShareRatio, gradient: grad)
             }
         case .dates:
+            let grad = DashboardPalette.outputGradient(for: colorScheme)
             let totalCost = max(0.000001, data.dailyBuckets.reduce(0.0) { $0 + $1.estimatedCostUSD })
             let totalTokens = max(1, data.dailyBuckets.reduce(0) { $0 + $1.totalTokens })
             let sorted = data.dailyBuckets.sorted {
@@ -1532,7 +1441,7 @@ public struct DashboardOverviewView: View {
                 let share = data.efficiency.totalEstimatedCostUSD > 0
                     ? day.estimatedCostUSD / totalCost
                     : Double(day.totalTokens) / Double(totalTokens)
-                return BreakdownRow(id: day.dateKey, title: day.dateKey, cost: day.estimatedCostUSD, share: share, tint: DashboardPalette.outputLavender)
+                return BreakdownRow(id: day.dateKey, title: day.dateKey, cost: day.estimatedCostUSD, share: share, gradient: grad)
             }
         }
     }
@@ -1654,7 +1563,7 @@ private struct MiniTealProgressRing: View {
                 .stroke(AuroraPalette.trackFill(for: colorScheme), lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: max(0.02, QuotaWindow.clamp(ratio)))
-                .stroke(DashboardPalette.antigravityTeal, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(DashboardPalette.antigravityGradient(for: colorScheme), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)

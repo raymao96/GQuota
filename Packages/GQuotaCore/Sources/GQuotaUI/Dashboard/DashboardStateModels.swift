@@ -128,20 +128,107 @@ public enum ChartHoverGeometryHelper {
 
 /// Shared Dashboard visual tokens extending `AuroraPalette`.
 public enum DashboardPalette {
-    public static let geminiIndigo = Color(red: 0x4F / 255.0, green: 0x6E / 255.0, blue: 0xF7 / 255.0)
-    public static let antigravityTeal = Color(red: 0x14 / 255.0, green: 0xB8 / 255.0, blue: 0xA6 / 255.0)
-    public static let outputLavender = Color(red: 0x9B / 255.0, green: 0x87 / 255.0, blue: 0xF5 / 255.0)
+    public static let geminiIndigo = Color(red: 0.36, green: 0.44, blue: 0.96)
+    public static let antigravityTeal = Color(red: 0.10, green: 0.76, blue: 0.68)
+    public static let outputLavender = Color(red: 0.58, green: 0.44, blue: 0.96)
     public static let costAmber = Color(red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0)
+
+    /// Luminous Antigravity teal aligned to the unified Aurora gradient midpoint.
+    public static func antigravityText(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.18, green: 0.86, blue: 0.72)
+            : DashboardPalette.antigravityTeal
+    }
+
+    /// Violet-indigo accent for Gemini reset markers (separated from Antigravity emerald).
+    public static func geminiMarkerTint(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.58, green: 0.46, blue: 0.99)
+            : Color(red: 0.459, green: 0.329, blue: 0.949) // #7554F2
+    }
+
+    /// Unified Aurora gradients shared across all Dashboard charts, progress bars, and indicators.
+    public static func geminiGradient(for scheme: ColorScheme, vertical: Bool = false) -> LinearGradient {
+        let colors: [Color] = scheme == .dark
+            ? [
+                Color(red: 0.22, green: 0.74, blue: 0.98),
+                Color(red: 0.39, green: 0.45, blue: 0.98),
+                Color(red: 0.58, green: 0.42, blue: 0.98)
+            ]
+            : [
+                Color(red: 0.22, green: 0.52, blue: 0.98),
+                Color(red: 0.38, green: 0.40, blue: 0.95),
+                Color(red: 0.52, green: 0.32, blue: 0.94)
+            ]
+        return LinearGradient(
+            colors: colors,
+            startPoint: vertical ? .bottom : .leading,
+            endPoint: vertical ? .top : .trailing
+        )
+    }
+
+    public static func antigravityGradient(for scheme: ColorScheme, vertical: Bool = false) -> LinearGradient {
+        let colors: [Color] = scheme == .dark
+            ? [
+                Color(red: 0.18, green: 0.86, blue: 0.66),
+                Color(red: 0.18, green: 0.84, blue: 0.78),
+                Color(red: 0.28, green: 0.76, blue: 0.92)
+            ]
+            : [
+                Color(red: 0.06, green: 0.74, blue: 0.56),
+                Color(red: 0.10, green: 0.78, blue: 0.68),
+                Color(red: 0.16, green: 0.70, blue: 0.82)
+            ]
+        return LinearGradient(
+            colors: colors,
+            startPoint: vertical ? .bottom : .leading,
+            endPoint: vertical ? .top : .trailing
+        )
+    }
+
+    public static func outputGradient(for scheme: ColorScheme, vertical: Bool = false) -> LinearGradient {
+        let colors: [Color] = scheme == .dark
+            ? [
+                Color(red: 0.54, green: 0.42, blue: 0.98),
+                Color(red: 0.68, green: 0.52, blue: 0.99)
+            ]
+            : [
+                Color(red: 0.48, green: 0.36, blue: 0.95),
+                Color(red: 0.64, green: 0.48, blue: 0.97)
+            ]
+        return LinearGradient(
+            colors: colors,
+            startPoint: vertical ? .bottom : .leading,
+            endPoint: vertical ? .top : .trailing
+        )
+    }
+
+    public static func costAmberGradient(for scheme: ColorScheme, vertical: Bool = false) -> LinearGradient {
+        let colors: [Color] = scheme == .dark
+            ? [
+                Color(red: 0.96, green: 0.62, blue: 0.09),
+                Color(red: 0.99, green: 0.76, blue: 0.24)
+            ]
+            : [
+                Color(red: 0.94, green: 0.58, blue: 0.04),
+                Color(red: 0.98, green: 0.72, blue: 0.16)
+            ]
+        return LinearGradient(
+            colors: colors,
+            startPoint: vertical ? .bottom : .leading,
+            endPoint: vertical ? .top : .trailing
+        )
+    }
 
     /// Neutral, wallpaper-independent sidebar surface matching `canvasBackground`.
     public static func sidebarBackground(for scheme: ColorScheme) -> Color {
         switch scheme {
         case .light:
-            return Color(red: 0.945, green: 0.949, blue: 0.957) // #F1F2F4
+            return Color(red: 0.945, green: 0.945, blue: 0.953) // #F1F1F3
         case .dark:
-            return Color(red: 0.098, green: 0.106, blue: 0.125) // #191B20
+            return Color(red: 0.118, green: 0.118, blue: 0.122) // #1E1E1F neutral macOS graphite
         @unknown default:
-            return Color(red: 0.945, green: 0.949, blue: 0.957)
+            return Color(red: 0.945, green: 0.945, blue: 0.953)
         }
     }
 
@@ -149,11 +236,11 @@ public enum DashboardPalette {
     public static func canvasBackground(for scheme: ColorScheme) -> Color {
         switch scheme {
         case .light:
-            return Color(red: 0.976, green: 0.978, blue: 0.984) // #F9FAFB
+            return Color(red: 0.961, green: 0.961, blue: 0.969) // #F5F5F7
         case .dark:
-            return Color(red: 0.075, green: 0.082, blue: 0.098) // #131519
+            return Color(red: 0.098, green: 0.098, blue: 0.106) // #19191B neutral macOS graphite
         @unknown default:
-            return Color(red: 0.976, green: 0.978, blue: 0.984)
+            return Color(red: 0.961, green: 0.961, blue: 0.969)
         }
     }
 }
@@ -172,17 +259,20 @@ public extension EnvironmentValues {
 /// Wraps content in `ScrollView` for live macOS windows while allowing direct top-aligned rendering in `ImageRenderer`.
 public struct DashboardScrollContainer<Content: View>: View {
     @Environment(\.dashboardScrollEnabled) private var scrollEnabled
+    private let showsIndicators: Bool
     @ViewBuilder private let content: () -> Content
 
-    public init(@ViewBuilder content: @escaping () -> Content) {
+    public init(showsIndicators: Bool = true, @ViewBuilder content: @escaping () -> Content) {
+        self.showsIndicators = showsIndicators
         self.content = content
     }
 
     public var body: some View {
         if scrollEnabled {
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: showsIndicators) {
                 content()
             }
+            .scrollIndicators(showsIndicators ? .automatic : .hidden)
         } else {
             VStack(spacing: 0) {
                 content()
@@ -239,6 +329,34 @@ public struct DashboardSegmentedControl<Option: Hashable & Identifiable>: View {
     }
 }
 
+/// Subtle macOS-native hairline rounded-rect tag for neutral metadata labels (e.g. "週期推算", "正常週期重置").
+public struct SubtleMetadataTag: View {
+    public let label: String
+    public var fontSize: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(label: String, fontSize: CGFloat = 10.5) {
+        self.label = label
+        self.fontSize = fontSize
+    }
+
+    public var body: some View {
+        Text(label)
+            .font(.system(size: fontSize, weight: .medium, design: .rounded))
+            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(AuroraPalette.secondaryText(for: colorScheme).opacity(colorScheme == .dark ? 0.10 : 0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(AuroraPalette.secondaryText(for: colorScheme).opacity(colorScheme == .dark ? 0.22 : 0.16), lineWidth: 0.75)
+            )
+    }
+}
+
 /// Reusable frosted Bento card container matching `AuroraPalette`.
 public struct DashboardBentoCard<Content: View>: View {
     private let padding: CGFloat
@@ -255,12 +373,12 @@ public struct DashboardBentoCard<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(AuroraPalette.cardFill(for: colorScheme))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(AuroraPalette.cardBorder(for: colorScheme), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(AuroraPalette.cardBorder(for: colorScheme), lineWidth: 0.75)
             )
     }
 }
@@ -359,7 +477,16 @@ public struct HeatmapResetMarker: Equatable, Sendable {
         case .gemini:
             return DashboardPalette.geminiIndigo
         case .antigravity:
-            return DashboardPalette.costAmber
+            return DashboardPalette.antigravityTeal
+        }
+    }
+
+    public func resolvedTint(for scheme: ColorScheme) -> Color {
+        switch service {
+        case .gemini:
+            return DashboardPalette.geminiMarkerTint(for: scheme)
+        case .antigravity:
+            return DashboardPalette.antigravityText(for: scheme)
         }
     }
 }
@@ -454,7 +581,7 @@ public struct ActivityHeatmapGridView: View {
                         let markers = cell.isFuture ? [] : (resetMarkers[cell.dateKey] ?? [])
 
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(cellColor(ratio: ratio, isFuture: cell.isFuture))
+                            .fill(cellFill(ratio: ratio, isFuture: cell.isFuture))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                                     .strokeBorder(
@@ -467,11 +594,11 @@ public struct ActivityHeatmapGridView: View {
                                     HStack(spacing: 1) {
                                         ForEach(Array(markers.enumerated()), id: \.offset) { _, marker in
                                             Circle()
-                                                .fill(marker.tint)
-                                                .frame(width: 5.5, height: 5.5)
+                                                .fill(marker.resolvedTint(for: colorScheme))
+                                                .frame(width: 6, height: 6)
                                                 .overlay(
                                                     Circle()
-                                                        .stroke(AuroraPalette.cardFill(for: colorScheme), lineWidth: 1)
+                                                        .stroke(AuroraPalette.cardFill(for: colorScheme), lineWidth: 1.2)
                                                 )
                                         }
                                     }
@@ -551,11 +678,11 @@ public struct ActivityHeatmapGridView: View {
                 if showResetLegend {
                     HStack(spacing: 10) {
                         resetLegendItem(
-                            color: DashboardPalette.geminiIndigo,
+                            color: DashboardPalette.geminiMarkerTint(for: colorScheme),
                             label: GQuotaL10n.string(.dashboardActivityResetLegendGemini, language: language)
                         )
                         resetLegendItem(
-                            color: DashboardPalette.costAmber,
+                            color: DashboardPalette.antigravityText(for: colorScheme),
                             label: GQuotaL10n.string(.dashboardActivityResetLegendAgy, language: language)
                         )
                     }
@@ -569,7 +696,7 @@ public struct ActivityHeatmapGridView: View {
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                     ForEach([0.0, 0.25, 0.5, 0.75, 1.0], id: \.self) { level in
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(cellColor(ratio: level, isFuture: false))
+                            .fill(cellFill(ratio: level, isFuture: false))
                             .frame(width: 10, height: 10)
                     }
                     Text(GQuotaL10n.string(.dashboardActivityScaleHigh, language: language))
@@ -592,28 +719,14 @@ public struct ActivityHeatmapGridView: View {
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                     Text(TokenCostEstimator.formatUSD(bucket.estimatedCostUSD))
                         .fontWeight(.semibold)
-                        .foregroundStyle(DashboardPalette.antigravityTeal)
+                        .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                 } else {
                     Text("0 Tokens")
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                 }
             }
 
-            ForEach(Array(target.markers.enumerated()), id: \.offset) { _, marker in
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(marker.tint)
-                        .frame(width: 6, height: 6)
-                    Text(GQuotaL10n.format(
-                        .dashboardActivityResetTooltipFormat,
-                        language: language,
-                        marker.service.displayName,
-                        Self.timeFormatter.string(from: marker.resetAt)
-                    ))
-                    .fontWeight(.semibold)
-                    .foregroundStyle(marker.tint)
-                }
-            }
+
         }
         .font(.system(size: 10.5, design: .rounded))
         .monospacedDigit()
@@ -653,9 +766,7 @@ public struct ActivityHeatmapGridView: View {
             return AuroraPalette.primaryText(for: colorScheme)
         }
         if let first = markers.first {
-            return first.service == .antigravity
-                ? Color(red: 0x0F / 255.0, green: 0x76 / 255.0, blue: 0x6E / 255.0)
-                : first.tint
+            return first.resolvedTint(for: colorScheme)
         }
         return Color.clear
     }
@@ -743,23 +854,31 @@ public struct ActivityHeatmapGridView: View {
         }
     }
 
-    private func cellColor(ratio: Double, isFuture: Bool) -> Color {
+    private func cellFill(ratio: Double, isFuture: Bool) -> LinearGradient {
         if isFuture {
-            return Color.clear
+            return LinearGradient(colors: [.clear], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
         if ratio <= 0 {
-            return AuroraPalette.trackFill(for: colorScheme).opacity(colorScheme == .dark ? 0.55 : 0.75)
+            let empty = AuroraPalette.trackFill(for: colorScheme).opacity(colorScheme == .dark ? 0.65 : 0.85)
+            return LinearGradient(colors: [empty], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
+        let alpha: Double
         if ratio < 0.25 {
-            return DashboardPalette.geminiIndigo.opacity(0.32)
+            alpha = colorScheme == .dark ? 0.18 : 0.16
+        } else if ratio < 0.50 {
+            alpha = colorScheme == .dark ? 0.34 : 0.30
+        } else if ratio < 0.75 {
+            alpha = colorScheme == .dark ? 0.52 : 0.46
+        } else {
+            alpha = colorScheme == .dark ? 0.70 : 0.64
         }
-        if ratio < 0.50 {
-            return DashboardPalette.geminiIndigo.opacity(0.65)
-        }
-        if ratio < 0.75 {
-            return DashboardPalette.antigravityTeal.opacity(0.75)
-        }
-        return DashboardPalette.antigravityTeal
+        let startColor = colorScheme == .dark
+            ? Color(red: 0.18, green: 0.86, blue: 0.66).opacity(alpha)
+            : Color(red: 0.06, green: 0.74, blue: 0.56).opacity(alpha)
+        let endColor = colorScheme == .dark
+            ? Color(red: 0.28, green: 0.76, blue: 0.92).opacity(alpha)
+            : Color(red: 0.16, green: 0.70, blue: 0.82).opacity(alpha)
+        return LinearGradient(colors: [startColor, endColor], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private func tooltip(for cell: CellData, markers: [HeatmapResetMarker]) -> String {

@@ -38,7 +38,7 @@ public struct DashboardDailyView: View {
                                     Text(GQuotaL10n.format(.dashboardDailySelectedDayFormat, language: lang, active.dateKey))
                                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
                                         .monospacedDigit()
-                                        .foregroundStyle(DashboardPalette.antigravityTeal)
+                                        .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                                 }
                             }
 
@@ -150,7 +150,7 @@ public struct DashboardDailyView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             Text(TokenCostEstimator.formatUSD(bucket.estimatedCostUSD))
                 .fontWeight(.semibold)
-                .foregroundStyle(DashboardPalette.antigravityTeal)
+                .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
                 .frame(width: 82, alignment: .trailing)
         }
         .font(.system(size: 12, design: .rounded))

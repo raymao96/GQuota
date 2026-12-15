@@ -202,19 +202,19 @@ public struct MenuBarPopoverContentView: View {
                 }
             }
 
-            // Unified Local Google Web Session Strip (hidden when unauthenticatedCard already shows primary CTA)
+            // Only show auth action strip when partially unauthenticated (sign-out lives in Settings)
             if !isFullyUnauthenticated {
                 let anySignedIn = bundle.isSignedIn || bundle.isGeminiSignedIn || bundle.isAntigravitySignedIn
-                accountAuthChip(
-                    pool: .gemini,
-                    isSignedIn: anySignedIn,
-                    isBusy: false,
-                    title: anySignedIn
-                        ? GQuotaL10n.string(.popoverSignOut, language: lang)
-                        : GQuotaL10n.string(.uiSignInWithGoogle, language: lang),
-                    scheme: scheme,
-                    action: anySignedIn ? onSignOut : onSignIn
-                )
+                if !anySignedIn {
+                    accountAuthChip(
+                        pool: .gemini,
+                        isSignedIn: false,
+                        isBusy: false,
+                        title: GQuotaL10n.string(.uiSignInWithGoogle, language: lang),
+                        scheme: scheme,
+                        action: onSignIn
+                    )
+                }
             }
 
             if let statusMessage, !statusMessage.isEmpty {
@@ -311,6 +311,7 @@ public struct MenuBarPopoverContentView: View {
         .environment(\.colorScheme, scheme)
     }
 
+    @ViewBuilder
     private func headerStatusPill(scheme: ColorScheme) -> some View {
         let isInitialUpdating = bundle.isSignedIn
             && ((isRefreshingGemini && bundle.gemini.dataSource == .authRequired)
@@ -324,7 +325,7 @@ public struct MenuBarPopoverContentView: View {
         let hasStale = bundle.allSnapshots.contains { $0.dataSource == .stale }
         let hasParseErr = bundle.allSnapshots.contains { $0.dataSource == .parseError }
 
-        let (text, tint): (String, Color) = {
+        let badge: (String, Color)? = {
             if isInitialUpdating {
                 return (GQuotaL10n.string(.popoverStatusUpdating, language: lang), AuroraPalette.accentColor(for: .gemini))
             }
@@ -343,18 +344,20 @@ public struct MenuBarPopoverContentView: View {
             if hasStale {
                 return (SnapshotDataSource.stale.badgeText(for: lang), AuroraPalette.statusTint(for: .stale))
             }
-            return (GQuotaL10n.string(.popoverStatusActive, language: lang), AuroraPalette.statusTint(for: .accountSession))
+            return nil
         }()
 
-        return HStack(spacing: 4) {
-            Circle().fill(tint).frame(width: 5.5, height: 5.5)
-            Text(text)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(tint)
+        if let (text, tint) = badge {
+            HStack(spacing: 4) {
+                Circle().fill(tint).frame(width: 5.5, height: 5.5)
+                Text(text)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(tint)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(tint.opacity(0.13)))
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(tint.opacity(0.13)))
     }
 
     private func accountAuthChip(

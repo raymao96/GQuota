@@ -157,6 +157,9 @@ public struct DashboardQuotasResetsView: View {
     @ViewBuilder
     private func weeklyBurndownChart(series: WeeklyBurndownSeries, accentColor: Color) -> some View {
         let dayTicks = cycleDayTicks(from: series.cycleStart, to: series.cycleEnd)
+        let cycleSpan = max(1.0, series.cycleEnd.timeIntervalSince(series.cycleStart))
+        let nowProgress = QuotaWindow.clamp(series.referenceDate.timeIntervalSince(series.cycleStart) / cycleSpan)
+        let nowLabelAlignment: Alignment = nowProgress < 0.12 ? .leading : (nowProgress > 0.88 ? .trailing : .center)
 
         Chart {
             LineMark(
@@ -199,27 +202,23 @@ public struct DashboardQuotasResetsView: View {
                     series: .value("Series", "Actual")
                 )
                 .interpolationMethod(.monotone)
-                .foregroundStyle(accentColor)
+                .foregroundStyle(AuroraPalette.primaryGradient(for: series.service, scheme: colorScheme))
                 .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             }
 
             RuleMark(x: .value("Now", series.referenceDate))
                 .foregroundStyle(accentColor.opacity(0.45))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                .annotation(position: .top, alignment: .center, spacing: 4) {
+                .annotation(
+                    position: .top,
+                    alignment: nowLabelAlignment,
+                    spacing: 4,
+                    overflowResolution: .init(x: .fit(to: .plot), y: .disabled)
+                ) {
                     Text(GQuotaL10n.string(.dashboardQuotasBurndownNow, language: lang))
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(accentColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(AuroraPalette.cardFill(for: colorScheme).opacity(0.92))
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(accentColor.opacity(0.35), lineWidth: 0.75)
-                        )
+                        .fixedSize()
                 }
 
             PointMark(
@@ -262,7 +261,7 @@ public struct DashboardQuotasResetsView: View {
                             .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                         Text(deltaText)
                             .fontWeight(.bold)
-                            .foregroundStyle(deltaPct >= 0 ? DashboardPalette.antigravityTeal : DashboardPalette.costAmber)
+                            .foregroundStyle(deltaPct >= 0 ? DashboardPalette.antigravityText(for: colorScheme) : DashboardPalette.costAmber)
                     }
                     .font(.system(size: 11, design: .rounded))
                     .monospacedDigit()
@@ -341,6 +340,7 @@ public struct DashboardQuotasResetsView: View {
             }
         }
         .frame(height: 168)
+        .padding(.top, 16)
     }
 
     private func paceDeltaBadge(for series: WeeklyBurndownSeries) -> some View {
@@ -349,9 +349,12 @@ public struct DashboardQuotasResetsView: View {
         let label = isHeadroom
             ? GQuotaL10n.format(.dashboardQuotasBurndownHeadroomFormat, language: lang, "+\(delta)%")
             : GQuotaL10n.format(.dashboardQuotasBurndownFastFormat, language: lang, "\(delta)%")
+        let headroomTint = selectedBurndownService == .gemini
+            ? DashboardPalette.geminiIndigo
+            : DashboardPalette.antigravityText(for: colorScheme)
         return StatusBadgeCapsule(
             label: label,
-            tint: isHeadroom ? burndownAccentColor(for: series.service) : DashboardPalette.costAmber
+            tint: isHeadroom ? headroomTint : DashboardPalette.costAmber
         )
     }
 
@@ -444,7 +447,9 @@ public struct DashboardQuotasResetsView: View {
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
                     Spacer()
-                    StatusDotPill(source: snapshot.dataSource, compact: false)
+                    if !snapshot.dataSource.isHealthy {
+                        StatusDotPill(source: snapshot.dataSource, compact: false)
+                    }
                 }
 
                 if snapshot.dataSource == .authRequired {
@@ -506,17 +511,7 @@ public struct DashboardQuotasResetsView: View {
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
 
-                if isSafe {
-                    Text(GQuotaL10n.string(.dashboardPaceSafe, language: lang))
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.82))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule()
-                                .fill(AuroraPalette.secondaryText(for: colorScheme).opacity(colorScheme == .dark ? 0.14 : 0.08))
-                        )
-                } else {
+                if !isSafe {
                     StatusBadgeCapsule(
                         label: GQuotaL10n.string(.dashboardPaceFast, language: lang),
                         tint: DashboardPalette.costAmber
@@ -582,18 +577,22 @@ public struct DashboardQuotasResetsView: View {
                     .monospacedDigit()
                     .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
 
-                StatusBadgeCapsule(
-                    label: GQuotaL10n.string(
-                        event.kind == .scheduled ? .dashboardResetScheduled : .dashboardResetUnexpected,
-                        language: lang
-                    ),
-                    tint: event.kind == .scheduled ? DashboardPalette.antigravityTeal : DashboardPalette.costAmber
-                )
+                if event.kind == .scheduled {
+                    SubtleMetadataTag(
+                        label: GQuotaL10n.string(.dashboardResetScheduled, language: lang),
+                        fontSize: 10.5
+                    )
+                } else {
+                    StatusBadgeCapsule(
+                        label: GQuotaL10n.string(.dashboardResetUnexpected, language: lang),
+                        tint: DashboardPalette.costAmber
+                    )
+                }
 
             case .inferredWeekly:
-                StatusBadgeCapsule(
+                SubtleMetadataTag(
                     label: GQuotaL10n.string(.dashboardResetInferred, language: lang),
-                    tint: AuroraPalette.secondaryText(for: colorScheme)
+                    fontSize: 10.5
                 )
             }
         }

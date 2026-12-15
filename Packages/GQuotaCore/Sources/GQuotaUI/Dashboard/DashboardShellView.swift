@@ -463,12 +463,7 @@ public struct DashboardShellView<SettingsContent: View>: View {
             .font(.system(size: 11, weight: .medium, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3.5)
-            .background(
-                Capsule()
-                    .fill(AuroraPalette.trackFill(for: scheme).opacity(0.65))
-            )
+            .padding(.horizontal, 4)
     }
 
     private func connectionStatusPopover(scheme: ColorScheme) -> some View {
