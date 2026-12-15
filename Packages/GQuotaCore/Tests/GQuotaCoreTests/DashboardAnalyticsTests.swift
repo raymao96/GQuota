@@ -1852,4 +1852,38 @@ final class DashboardAnalyticsTests: XCTestCase {
             "重置 2時 14分"
         )
     }
+
+    func testPbtxtInlineTitleStrippingMarkdownHighlightsAndExtraMarkdownFiles() throws {
+        let root = try makeTempDir()
+
+        // 1. Single-line multi-field pbtxt must extract only the quoted title value (excluding last_user_view_time)
+        let annDir = root.appendingPathComponent("annotations", isDirectory: true)
+        try FileManager.default.createDirectory(at: annDir, withIntermediateDirectories: true)
+        let pbtxt = #"title: "Combine Admin-Dist Latest Commits" last_user_view_time:{seconds:1797149020 nanos:123456}"#
+        try pbtxt.data(using: .utf8)!.write(to: annDir.appendingPathComponent("sess-inline-pbtxt.pbtxt"))
+
+        let pbtxtMeta = try XCTUnwrap(LocalSessionMetadataResolver.parseSessionFiles(sessionId: "sess-inline-pbtxt", in: root))
+        XCTAssertEqual(pbtxtMeta.resolvedTitle, "Combine Admin-Dist Latest Commits")
+        XCTAssertFalse(pbtxtMeta.resolvedTitle?.contains("last_user_view_time") ?? true)
+
+        // 2. Extra `.md` artifact (outside task.md / implementation_plan.md / walkthrough.md) is parsed and inline Markdown is stripped
+        let brainDir = root.appendingPathComponent("brain/sess-extra-md", isDirectory: true)
+        try FileManager.default.createDirectory(at: brainDir, withIntermediateDirectories: true)
+        let notesMD = """
+        # Release Summary
+
+        Merged latest commits cleanly.
+
+        - **新提交**: `a04e8c6` (`feat(hysteria2): 新增選項`)
+        - **變更內容**: 涵蓋 [hysteria-gecko-obfs.js](file:///Users/alice/Projects/repo/hysteria-gecko-obfs.js) 與 [index.js](file:///Users/alice/trunc
+        """
+        try notesMD.data(using: .utf8)!.write(to: brainDir.appendingPathComponent("notes.md"))
+
+        let extraMeta = try XCTUnwrap(LocalSessionMetadataResolver.parseSessionFiles(sessionId: "sess-extra-md", in: root))
+        XCTAssertEqual(extraMeta.resolvedTitle, "Release Summary")
+        XCTAssertEqual(extraMeta.highlights, [
+            "新提交: a04e8c6 (feat(hysteria2): 新增選項)",
+            "變更內容: 涵蓋 hysteria-gecko-obfs.js 與 index.js"
+        ])
+    }
 }

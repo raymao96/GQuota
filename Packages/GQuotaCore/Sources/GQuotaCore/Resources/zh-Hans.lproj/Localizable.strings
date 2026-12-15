@@ -59,7 +59,7 @@
 "popover.status.active" = "已登录";
 "popover.status.local_only" = "本地模式";
 "popover.unauth.title" = "关联您的 Google 账号";
-"popover.unauth.body" = "登录一次 Google 账号，即可同时查看 Gemini 与 Antigravity 配额。";
+"popover.unauth.body" = "登录即可同步 Gemini 与 Antigravity 配额。";
 "popover.local_summary.title" = "本地用量摘要";
 "popover.local_summary.today" = "今日 Token";
 "popover.local_summary.week" = "本周 Token";
@@ -252,7 +252,7 @@
 "dashboard.sessions.id_copied" = "已复制";
 "dashboard.sessions.empty" = "所选区间内暂无会话记录";
 "dashboard.auth_guide.title" = "未授权本地 Antigravity 文件夹";
-"dashboard.auth_guide.body" = "请授权只读访问 ~/.gemini/antigravity，以分析会话、模型分布与每日用量。";
+"dashboard.auth_guide.body" = "授权只读访问 ~/.gemini/antigravity 以分析用量。";
 "dashboard.auth_guide.cta" = "前往授权文件夹...";
 "dashboard.models.unpriced_note_format" = "未计价：%@ Token";
 "dashboard.models.calls_format" = "%d 次调用";

@@ -159,8 +159,7 @@ public struct MenuBarPopoverContentView: View {
                     Button(action: onRefresh) {
                         HStack(spacing: 4) {
                             if isRefreshing {
-                                ProgressView()
-                                    .controlSize(.small)
+                                PureLoadingSpinner(size: 12, tint: AuroraPalette.primaryText(for: scheme))
                             } else {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11.5, weight: .semibold))
@@ -369,8 +368,7 @@ public struct MenuBarPopoverContentView: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if isBusy {
-                    ProgressView()
-                        .controlSize(.mini)
+                    PureLoadingSpinner(size: 10, lineWidth: 1.5, tint: AuroraPalette.secondaryText(for: scheme))
                 } else {
                     Circle()
                         .fill(isSignedIn
@@ -475,58 +473,96 @@ public struct MenuBarPopoverContentView: View {
         )
 
         return VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "chart.bar.xaxis")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(DashboardPalette.antigravityTeal)
-                Text(GQuotaL10n.string(.popoverLocalSummaryTitle, language: lang))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AuroraPalette.primaryText(for: scheme))
-                Spacer()
-            }
+            if needsDirectoryAuth {
+                VStack(spacing: 8) {
+                    Image(systemName: "folder.badge.questionmark")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(DashboardPalette.antigravityTeal)
 
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 8),
-                    GridItem(.flexible(), spacing: 8)
-                ],
-                spacing: 8
-            ) {
-                localMetricTile(
-                    label: GQuotaL10n.string(.popoverLocalToday, language: lang),
-                    value: TokenFormatter.formatCompactCount(summary.todayTokens),
-                    scheme: scheme
-                )
-                localMetricTile(
-                    label: GQuotaL10n.string(.popoverLocalWeek, language: lang),
-                    value: TokenFormatter.formatCompactCount(summary.weekTokens),
-                    scheme: scheme
-                )
-                localMetricTile(
-                    label: GQuotaL10n.string(.popoverLocal30DCost, language: lang),
-                    value: TokenCostEstimator.formatUSD(summary.thirtyDayCostUSD),
-                    scheme: scheme
-                )
-                localMetricTile(
-                    label: GQuotaL10n.string(.popoverLocalCacheHit, language: lang),
-                    value: TokenFormatter.formatPercent(summary.cacheHitRate),
-                    scheme: scheme
-                )
-            }
+                    Text(GQuotaL10n.string(.dashboardAuthGuideTitle, language: lang))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AuroraPalette.primaryText(for: scheme))
+                        .multilineTextAlignment(.center)
 
-            if let onOpenDashboard {
-                Button(action: onOpenDashboard) {
-                    Text(GQuotaL10n.string(.popoverOpenFullDashboard, language: lang))
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(DashboardPalette.antigravityTeal)
-                        )
+                    Text(GQuotaL10n.string(.dashboardAuthGuideBody, language: lang))
+                        .font(.system(size: 11))
+                        .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
+                        .multilineTextAlignment(.center)
+
+                    Button {
+                        if let onAuthorizeDirectory {
+                            onAuthorizeDirectory()
+                        } else {
+                            onOpenDashboard?()
+                        }
+                    } label: {
+                        Text(GQuotaL10n.string(.dashboardAuthGuideCTA, language: lang))
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(DashboardPalette.antigravityTeal)
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .padding(.top, 2)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(DashboardPalette.antigravityTeal)
+                    Text(GQuotaL10n.string(.popoverLocalSummaryTitle, language: lang))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AuroraPalette.primaryText(for: scheme))
+                    Spacer()
+                }
+
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 8),
+                        GridItem(.flexible(), spacing: 8)
+                    ],
+                    spacing: 8
+                ) {
+                    localMetricTile(
+                        label: GQuotaL10n.string(.popoverLocalToday, language: lang),
+                        value: TokenFormatter.formatCompactCount(summary.todayTokens),
+                        scheme: scheme
+                    )
+                    localMetricTile(
+                        label: GQuotaL10n.string(.popoverLocalWeek, language: lang),
+                        value: TokenFormatter.formatCompactCount(summary.weekTokens),
+                        scheme: scheme
+                    )
+                    localMetricTile(
+                        label: GQuotaL10n.string(.popoverLocal30DCost, language: lang),
+                        value: TokenCostEstimator.formatUSD(summary.thirtyDayCostUSD),
+                        scheme: scheme
+                    )
+                    localMetricTile(
+                        label: GQuotaL10n.string(.popoverLocalCacheHit, language: lang),
+                        value: TokenFormatter.formatPercent(summary.cacheHitRate),
+                        scheme: scheme
+                    )
+                }
+
+                if let onOpenDashboard {
+                    Button(action: onOpenDashboard) {
+                        Text(GQuotaL10n.string(.popoverOpenFullDashboard, language: lang))
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(DashboardPalette.antigravityTeal)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             Button(action: onSignIn) {
@@ -614,8 +650,7 @@ public struct MenuBarPopoverContentView: View {
             if isInitialLoading {
                 Spacer(minLength: 6)
                 VStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    PureLoadingSpinner(size: 14, tint: AuroraPalette.secondaryText(for: scheme))
                     Text(GQuotaL10n.string(.uiUpdatingData, language: lang))
                         .font(.system(size: 10.5, weight: .medium))
                         .multilineTextAlignment(.center)

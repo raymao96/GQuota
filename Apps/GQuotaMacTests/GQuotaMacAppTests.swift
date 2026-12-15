@@ -2398,7 +2398,7 @@ final class GQuotaMacAppTests: XCTestCase {
     }
 
     func testShowInDockPreferencePersistenceAndAppDelegateLifecycle() throws {
-        // 1. Default showInDock is false; toggling persists to AppGroupSnapshotStore
+        // 1. Default showInDock is true; launch opens Dashboard automatically, reopens on Dock click, and toggling persists
         let tempDir1 = try makeTempDir()
         let store1 = AppGroupSnapshotStore(overrideDirectoryURL: tempDir1)
         let vm1 = QuotaAppViewModel(
@@ -2409,7 +2409,7 @@ final class GQuotaMacAppTests: XCTestCase {
             antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
             startSideEffects: false
         )
-        XCTAssertFalse(vm1.bundle.preferences.showInDock)
+        XCTAssertTrue(vm1.bundle.preferences.showInDock)
 
         var appliedPolicies1: [NSApplication.ActivationPolicy] = []
         let delegate1 = GQuotaAppDelegate(
@@ -2420,39 +2420,37 @@ final class GQuotaMacAppTests: XCTestCase {
         defer { delegate1.tearDownForTesting() }
 
         delegate1.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-        XCTAssertEqual(appliedPolicies1, [.accessory])
-        XCTAssertFalse(delegate1.isDashboardWindowVisible, "Launch with showInDock=false must stay menu-bar-only")
+        XCTAssertEqual(appliedPolicies1, [.regular])
+        XCTAssertTrue(delegate1.isDashboardWindowVisible, "Default launch with showInDock=true must open Dashboard window")
 
-        vm1.setShowInDock(true)
-        XCTAssertTrue(vm1.bundle.preferences.showInDock)
-        XCTAssertEqual(try store1.load()?.preferences.showInDock, true)
-        XCTAssertEqual(appliedPolicies1, [.accessory, .regular], "Toggling showInDock on must immediately switch to .regular")
+        // Hide Dashboard window (simulating user closing window without quitting), then click Dock icon
+        let dashboardWindow = try XCTUnwrap(delegate1.dashboardWindow)
+        XCTAssertTrue(dashboardWindow.isVisible)
+        XCTAssertFalse(dashboardWindow.delegate?.windowShouldClose?(dashboardWindow) ?? true)
+        XCTAssertFalse(delegate1.isDashboardWindowVisible)
+
+        XCTAssertTrue(delegate1.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        XCTAssertTrue(delegate1.isDashboardWindowVisible, "Dock icon reopen must reveal Dashboard window when hidden")
 
         vm1.setShowInDock(false)
         XCTAssertFalse(vm1.bundle.preferences.showInDock)
         XCTAssertEqual(try store1.load()?.preferences.showInDock, false)
-        XCTAssertEqual(appliedPolicies1, [.accessory, .regular, .accessory], "Toggling showInDock off must immediately switch to .accessory")
+        XCTAssertEqual(appliedPolicies1, [.regular, .accessory], "Toggling showInDock off must immediately switch to .accessory")
 
-        // Deep link: non-matching URLs must be ignored; gquota://dashboard opens & focuses Dashboard
-        XCTAssertFalse(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "https://example.com")!))
-        XCTAssertFalse(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "gquota://settings")!))
-        XCTAssertTrue(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "gquota://dashboard")!))
-
-        delegate1.application(NSApp, open: [URL(string: "https://example.com")!])
-        XCTAssertFalse(delegate1.isDashboardWindowVisible)
-
-        delegate1.application(NSApp, open: [URL(string: "gquota://dashboard")!])
-        XCTAssertTrue(delegate1.isDashboardWindowVisible, "Widget deep link gquota://dashboard must open Dashboard window")
+        vm1.setShowInDock(true)
+        XCTAssertTrue(vm1.bundle.preferences.showInDock)
+        XCTAssertEqual(try store1.load()?.preferences.showInDock, true)
+        XCTAssertEqual(appliedPolicies1, [.regular, .accessory, .regular], "Toggling showInDock on must immediately switch to .regular")
         delegate1.tearDownForTesting()
 
-        // 2. Launch with showInDock=true opens Dashboard automatically and reopens on Dock click
+        // 2. Launch with persisted showInDock=false stays menu-bar-only and responds to gquota://dashboard deep link
         let tempDir2 = try makeTempDir()
         let store2 = AppGroupSnapshotStore(overrideDirectoryURL: tempDir2)
         let now = Date()
         try store2.save(QuotaSnapshotBundle(
             gemini: makeHealthyGeminiOutcome(now: now).snapshot,
             antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
-            preferences: WidgetPreferences(showInDock: true),
+            preferences: WidgetPreferences(showInDock: false),
             isSignedIn: true,
             updatedAt: now
         ))
@@ -2465,7 +2463,7 @@ final class GQuotaMacAppTests: XCTestCase {
             antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
             startSideEffects: false
         )
-        XCTAssertTrue(vm2.bundle.preferences.showInDock)
+        XCTAssertFalse(vm2.bundle.preferences.showInDock)
 
         var appliedPolicies2: [NSApplication.ActivationPolicy] = []
         let delegate2 = GQuotaAppDelegate(
@@ -2476,17 +2474,19 @@ final class GQuotaMacAppTests: XCTestCase {
         defer { delegate2.tearDownForTesting() }
 
         delegate2.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-        XCTAssertEqual(appliedPolicies2, [.regular])
-        XCTAssertTrue(delegate2.isDashboardWindowVisible, "Launch with showInDock=true must open Dashboard window")
+        XCTAssertEqual(appliedPolicies2, [.accessory])
+        XCTAssertFalse(delegate2.isDashboardWindowVisible, "Launch with showInDock=false must stay menu-bar-only")
 
-        // Hide Dashboard window (simulating user closing window without quitting), then click Dock icon
-        let dashboardWindow = try XCTUnwrap(delegate2.dashboardWindow)
-        XCTAssertTrue(dashboardWindow.isVisible)
-        XCTAssertFalse(dashboardWindow.delegate?.windowShouldClose?(dashboardWindow) ?? true)
+        // Deep link: non-matching URLs must be ignored; gquota://dashboard opens & focuses Dashboard
+        XCTAssertFalse(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "https://example.com")!))
+        XCTAssertFalse(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "gquota://settings")!))
+        XCTAssertTrue(GQuotaAppDelegate.isDashboardDeepLink(URL(string: "gquota://dashboard")!))
+
+        delegate2.application(NSApp, open: [URL(string: "https://example.com")!])
         XCTAssertFalse(delegate2.isDashboardWindowVisible)
 
-        XCTAssertTrue(delegate2.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
-        XCTAssertTrue(delegate2.isDashboardWindowVisible, "Dock icon reopen must reveal Dashboard window when hidden")
+        delegate2.application(NSApp, open: [URL(string: "gquota://dashboard")!])
+        XCTAssertTrue(delegate2.isDashboardWindowVisible, "Widget deep link gquota://dashboard must open Dashboard window")
     }
 
     func testDockIconStyleSelectionPersistenceAndAppDelegateSync() throws {
@@ -2536,7 +2536,8 @@ final class GQuotaMacAppTests: XCTestCase {
         XCTAssertEqual(try store.load()?.preferences.dockIconStyle, .auroraRing)
         XCTAssertEqual(appliedIcons, [.classic, .auroraRing])
 
-        // Toggling showInDock on re-applies the active custom Dock icon
+        // Toggling showInDock off and back on re-applies the active custom Dock icon
+        vm1.setShowInDock(false)
         vm1.setShowInDock(true)
         XCTAssertEqual(appliedIcons, [.classic, .auroraRing, .auroraRing])
         delegate1.tearDownForTesting()

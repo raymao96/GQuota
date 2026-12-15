@@ -73,7 +73,7 @@ final class QuotaSnapshotTests: XCTestCase {
         // Default values
         let defaults = WidgetPreferences()
         XCTAssertFalse(defaults.showMenuBarPercentage)
-        XCTAssertFalse(defaults.showInDock)
+        XCTAssertTrue(defaults.showInDock)
         XCTAssertEqual(defaults.menuBarFocus, .geminiFiveHour)
 
         // Legacy JSON missing `showMenuBarPercentage` & using legacy `"gemini"` focus must decode cleanly
@@ -93,7 +93,7 @@ final class QuotaSnapshotTests: XCTestCase {
         XCTAssertFalse(decodedLegacy.showLocalTokens)
         XCTAssertEqual(decodedLegacy.menuBarFocus, .geminiFiveHour)
         XCTAssertFalse(decodedLegacy.showMenuBarPercentage)
-        XCTAssertFalse(decodedLegacy.showInDock)
+        XCTAssertTrue(decodedLegacy.showInDock)
 
         // Legacy `"bottleneck"` -> `.geminiFiveHour`, `"antigravity"` -> `.antigravityFiveHour`
         let bottleneckJSON = Data(#"{"menuBarFocus":"bottleneck"}"#.utf8)
@@ -104,12 +104,12 @@ final class QuotaSnapshotTests: XCTestCase {
         let decodedAgy = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: agyJSON)
         XCTAssertEqual(decodedAgy.menuBarFocus, .antigravityFiveHour)
 
-        // Round-trip when `showMenuBarPercentage` & `showInDock` are true and new focus cases are used
-        let updated = WidgetPreferences(menuBarFocus: .antigravityWeekly, showMenuBarPercentage: true, showInDock: true)
+        // Round-trip when `showMenuBarPercentage` is true, `showInDock` is false, and new focus cases are used
+        let updated = WidgetPreferences(menuBarFocus: .antigravityWeekly, showMenuBarPercentage: true, showInDock: false)
         let encoded = try QuotaSnapshot.makeJSONEncoder().encode(updated)
         let decoded = try QuotaSnapshot.makeJSONDecoder().decode(WidgetPreferences.self, from: encoded)
         XCTAssertTrue(decoded.showMenuBarPercentage)
-        XCTAssertTrue(decoded.showInDock)
+        XCTAssertFalse(decoded.showInDock)
         XCTAssertEqual(decoded.menuBarFocus, .antigravityWeekly)
     }
 

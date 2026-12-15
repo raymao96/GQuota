@@ -44,7 +44,7 @@ public struct DashboardDailyView: View {
 
                             ActivityHeatmapGridView(
                                 dailyBuckets: data.dailyBuckets,
-                                weeksCount: 24,
+                                weeksCount: 52,
                                 referenceDate: data.referenceDate,
                                 language: lang,
                                 selectedDateKey: (selectedDay ?? data.dailyBuckets.last)?.dateKey,

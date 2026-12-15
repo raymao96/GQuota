@@ -112,7 +112,9 @@ public final class QuotaAppViewModel: ObservableObject {
         self.localTokenParser = localTokenParser
         self.unexpectedResetNotifier = unexpectedResetNotifier
         self.deviceName = Host.current().localizedName ?? "Mac"
-        self.hasAuthorizedLocalDirectory = localTokenParser.hasAuthorizedBookmark
+        let hasBookmark = localTokenParser.hasAuthorizedBookmark
+        self.hasAuthorizedLocalDirectory = hasBookmark
+        self.needsDirectoryAuth = !hasBookmark
 
         let defaultsDockIcon = userDefaults.string(forKey: Self.dockIconStyleDefaultsKey)
             .flatMap(DockIconStyle.init(rawValue:))
@@ -683,7 +685,23 @@ public final class QuotaAppViewModel: ObservableObject {
     /// Updates local token statistics only from `~/.gemini/antigravity`, strictly never synthesizing quota.
     func refreshLocalTokensOnly(now: Date = Date(), forceRescan: Bool = false) async {
         guard let dirURL = localTokenParser.resolveAuthorizedDirectoryURL() else {
+            hasAuthorizedLocalDirectory = false
+            needsDirectoryAuth = true
             localSyncStatus = .empty
+            if bundle.antigravity.localTokens != .zero {
+                bundle = QuotaSnapshotBundle(
+                    gemini: bundle.gemini.withLocalTokens(.zero),
+                    antigravity: bundle.antigravity.withLocalTokens(.zero),
+                    preferences: bundle.preferences,
+                    isSignedIn: bundle.isSignedIn,
+                    isGeminiSignedIn: bundle.isGeminiSignedIn,
+                    isAntigravitySignedIn: bundle.isAntigravitySignedIn,
+                    geminiErrorDetail: bundle.geminiErrorDetail,
+                    antigravityErrorDetail: bundle.antigravityErrorDetail,
+                    accountDisplayLabel: bundle.accountDisplayLabel,
+                    updatedAt: now
+                )
+            }
             reloadDashboardAnalytics(referenceDate: now)
             persistSnapshotAndUpdateMenuBar()
             return
@@ -722,7 +740,14 @@ public final class QuotaAppViewModel: ObservableObject {
     }
 
     /// Forces a full rescan of local Antigravity archives and refreshes Dashboard state.
+    /// When the local directory is not yet authorized, immediately prompts the folder picker.
     public func rescanLocalArchive(force: Bool = true) {
+        if localTokenParser.resolveAuthorizedDirectoryURL() == nil {
+            hasAuthorizedLocalDirectory = false
+            needsDirectoryAuth = true
+            authorizeLocalGeminiDirectory()
+            return
+        }
         guard !isRescanningLocalArchive else { return }
         isRescanningLocalArchive = true
         Task {
@@ -869,6 +894,7 @@ public final class QuotaAppViewModel: ObservableObject {
     // MARK: - Sandbox Folder Authorization (Token Counts Only)
 
     public func authorizeLocalGeminiDirectory() {
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.title = GQuotaL10n.string(.openPanelTitle)
         panel.message = GQuotaL10n.string(.openPanelMessage)

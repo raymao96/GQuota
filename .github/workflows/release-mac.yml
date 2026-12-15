@@ -53,7 +53,45 @@ jobs:
           fi
 
           marketing_version="${BASH_REMATCH[1]}"
-          build_number="$(git rev-list --count HEAD)"
+
+          # Increment sequentially from the highest published sparkle:version in gh-pages appcast.xml
+          # (falling back to Base.xcconfig's CURRENT_PROJECT_VERSION), so build numbers stay small
+          # (7, 8, 9...) and never regress even if git commits are squashed.
+          git fetch origin gh-pages:refs/remotes/origin/gh-pages 2>/dev/null || true
+          build_number="$(python3 - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          import xml.etree.ElementTree as ET
+
+          max_existing = 0
+          proc = subprocess.run(
+              ["git", "show", "refs/remotes/origin/gh-pages:appcast.xml"],
+              capture_output=True,
+              text=True,
+          )
+          if proc.returncode == 0 and proc.stdout.strip():
+              try:
+                  root = ET.fromstring(proc.stdout)
+                  ns = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+                  for el in root.findall(f".//{{{ns}}}version"):
+                      text = (el.text or "").strip()
+                      if text.isdigit():
+                          max_existing = max(max_existing, int(text))
+              except ET.ParseError:
+                  pass
+
+          base_build = 1
+          xcconfig = pathlib.Path("Config/Base.xcconfig")
+          if xcconfig.exists():
+              m = re.search(r"^\s*CURRENT_PROJECT_VERSION\s*=\s*(\d+)", xcconfig.read_text(), re.M)
+              if m:
+                  base_build = int(m.group(1))
+
+          print(max(max_existing + 1, base_build))
+          PY
+          )"
+
           asset_name="GQuota-${tag}-macOS.dmg"
           zip_name="GQuota-${tag}-macOS.zip"
 
@@ -161,34 +199,40 @@ jobs:
             git push origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" --force
           fi
 
-          # Generate release notes via GitHub API
-          prev_tag="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
-          if [ -n "$prev_tag" ]; then
-            generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${RELEASE_TAG}" -f "previous_tag_name=${prev_tag}" --jq '.body' || true)"
-          else
-            generated_notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${RELEASE_TAG}" --jq '.body' || true)"
-          fi
-
+          # Generate structured release notes from commits (features, fixes, improvements, maintenance)
           sha256_line="$(cat "${ASSET_NAME}.sha256")"
+          python3 scripts/generate_release_notes.py \
+            --tag "$RELEASE_TAG" \
+            --version "$MARKETING_VERSION" \
+            --build "$BUILD_NUMBER" \
+            --asset-name "$ASSET_NAME" \
+            --zip-name "$ZIP_NAME" \
+            --sha256-line "$sha256_line" \
+            --repo "$GITHUB_REPOSITORY" \
+            --rev "$GITHUB_SHA" \
+            --output /tmp/release_notes.md
+
           checksum_footer="$(printf '%s\n' \
-            "### 安裝與校驗" \
+            "### 📦 安裝與校驗" \
             "- 下載 \`${ASSET_NAME}\`，打開後將 \`GQuota.app\` 拖曳至 \`Applications\` 資料夾即可（\`${ZIP_NAME}\` 供 Sparkle 2 軟體內自動更新使用）。" \
             "- 版本：\`${MARKETING_VERSION}\` (Build \`${BUILD_NUMBER}\`)" \
             "- SHA-256：\`${sha256_line}\`")"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            existing_body="$(gh release view "$RELEASE_TAG" --json body --jq '.body' || true)"
-            if [ -z "${existing_body// /}" ] && [ -n "$generated_notes" ]; then
-              printf "%s\n\n%s\n" "$generated_notes" "$checksum_footer" > /tmp/release_notes.md
-            elif [ -n "$existing_body" ] && ! echo "$existing_body" | grep -q "SHA-256"; then
-              printf "%s\n\n%s\n" "$existing_body" "$checksum_footer" > /tmp/release_notes.md
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              # Manual trigger/re-run refreshes release title and structured notes
+              gh release edit "$RELEASE_TAG" --title "GQuota ${RELEASE_TAG}" --notes-file /tmp/release_notes.md
             else
-              printf "%s\n" "${existing_body:-$checksum_footer}" > /tmp/release_notes.md
+              existing_body="$(gh release view "$RELEASE_TAG" --json body --jq '.body' || true)"
+              if [ -z "${existing_body// /}" ]; then
+                gh release edit "$RELEASE_TAG" --notes-file /tmp/release_notes.md
+              elif ! echo "$existing_body" | grep -q "SHA-256"; then
+                printf "%s\n\n%s\n" "$existing_body" "$checksum_footer" > /tmp/release_notes_merged.md
+                gh release edit "$RELEASE_TAG" --notes-file /tmp/release_notes_merged.md
+              fi
             fi
-            gh release edit "$RELEASE_TAG" --notes-file /tmp/release_notes.md
             gh release upload "$RELEASE_TAG" "$ASSET_NAME" "${ASSET_NAME}.sha256" "$ZIP_NAME" --clobber
           else
-            printf "%s\n\n%s\n" "${generated_notes:-Release ${RELEASE_TAG}}" "$checksum_footer" > /tmp/release_notes.md
             prerelease_flag=""
             if [ "$PRERELEASE" = "true" ]; then
               prerelease_flag="--prerelease"

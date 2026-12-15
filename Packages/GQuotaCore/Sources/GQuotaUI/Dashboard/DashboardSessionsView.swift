@@ -13,6 +13,7 @@ public struct DashboardSessionsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.gquotaLanguage) private var explicitLanguage
     @Environment(\.locale) private var environmentLocale
+    @Environment(\.dashboardScrollEnabled) private var scrollEnabled
 
     @State private var searchText: String = ""
     @State private var sortOrder: SortOrder = .recent
@@ -67,9 +68,16 @@ public struct DashboardSessionsView: View {
                                     Image(systemName: "magnifyingglass")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                                    TextField(GQuotaL10n.string(.dashboardSearchSessions, language: lang), text: $searchText)
-                                        .textFieldStyle(.plain)
-                                        .font(.system(size: 12))
+                                    if scrollEnabled {
+                                        TextField(GQuotaL10n.string(.dashboardSearchSessions, language: lang), text: $searchText)
+                                            .textFieldStyle(.plain)
+                                            .font(.system(size: 12))
+                                    } else {
+                                        Text(GQuotaL10n.string(.dashboardSearchSessions, language: lang))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
@@ -579,14 +587,13 @@ public struct DashboardSessionsView: View {
     }
 
     private func highlightRow(_ rawItem: String) -> some View {
-        let isCompleted = rawItem.hasPrefix("✓ ")
-        let displayText = isCompleted ? String(rawItem.dropFirst(2)) : rawItem
+        let displayText = rawItem.hasPrefix("✓ ") ? String(rawItem.dropFirst(2)) : rawItem
 
         return HStack(alignment: .top, spacing: 7) {
-            Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle.fill")
-                .font(.system(size: isCompleted ? 11.5 : 5))
-                .foregroundStyle(isCompleted ? DashboardPalette.antigravityTeal : DashboardPalette.geminiIndigo)
-                .padding(.top, isCompleted ? 2 : 5.5)
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 11.5))
+                .foregroundStyle(DashboardPalette.antigravityTeal)
+                .padding(.top, 2)
             Text(displayText)
                 .font(.system(size: 12))
                 .foregroundStyle(AuroraPalette.primaryText(for: colorScheme).opacity(0.9))

@@ -8,7 +8,7 @@
   - `PATCH`：Bug 修復、細節調整
 - **App 版本對應**：
   - `CFBundleShortVersionString`（`MARKETING_VERSION`）：自動取自 Tag 的 `MAJOR.MINOR.PATCH`（去掉 `v` 前綴與預發佈後綴）。
-  - `CFBundleVersion`（`CURRENT_PROJECT_VERSION`）：自動取自 `git rev-list --count HEAD`，確保每次建置單調遞增。
+  - `CFBundleVersion`（`CURRENT_PROJECT_VERSION`）：自動從 `gh-pages` 分支 `appcast.xml` 既有的最大 `sparkle:version` 加 1 遞增（例如 `6` → `7` → `8`），並與 `Config/Base.xcconfig` 取較大值，維持精簡整數且不受壓縮 commit 歷史影響。
 
 ## 建置 Target 說明
 

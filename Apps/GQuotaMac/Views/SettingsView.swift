@@ -1470,11 +1470,11 @@ private struct SettingsRow<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             content()
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, metrics.rowVerticalPadding)
             if showDivider {
                 Divider()
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
             }
         }
     }

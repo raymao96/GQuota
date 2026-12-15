@@ -265,6 +265,37 @@ public struct DashboardBentoCard<Content: View>: View {
     }
 }
 
+/// Pure SwiftUI circular indeterminate spinner that animates smoothly in live macOS windows
+/// and renders cleanly in headless `ImageRenderer` snapshots without AppKit `NSProgressIndicator` placeholders.
+public struct PureLoadingSpinner: View {
+    public let size: CGFloat
+    public let lineWidth: CGFloat
+    public let tint: Color
+    @State private var isAnimating = false
+
+    public init(size: CGFloat = 13, lineWidth: CGFloat = 1.8, tint: Color = .secondary) {
+        self.size = size
+        self.lineWidth = lineWidth
+        self.tint = tint
+    }
+
+    public var body: some View {
+        ZStack {
+            Circle()
+                .stroke(tint.opacity(0.22), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: 0.32)
+                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(isAnimating ? 360 : 0))
+                .animation(.linear(duration: 0.85).repeatForever(autoreverses: false), value: isAnimating)
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            isAnimating = true
+        }
+    }
+}
+
 /// Shared authorization guide card shown in local analysis tabs when `~/.gemini/antigravity` is not yet authorized.
 public struct LocalDirectoryAuthBanner: View {
     public let language: AppLanguage
@@ -291,16 +322,21 @@ public struct LocalDirectoryAuthBanner: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
+                    .frame(maxWidth: 520)
 
                 Button(action: onAuthorize) {
                     Text(GQuotaL10n.string(.dashboardAuthGuideCTA, language: language))
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(DashboardPalette.antigravityTeal)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(DashboardPalette.antigravityTeal)
+                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
@@ -377,106 +413,113 @@ public struct ActivityHeatmapGridView: View {
         let maxTokens = max(1, dailyBuckets.map(\.totalTokens).max() ?? 1)
         let monthLabels = computeMonthLabels(for: grid)
         let weekdayWidth: CGFloat = language == .en ? 22 : 14
+        let spacing: CGFloat = 3
+        let monthHeaderHeight: CGFloat = 13
+        let monthHeaderGap: CGFloat = 4
+        let maxCellSize: CGFloat = 18
 
         VStack(alignment: .leading, spacing: 4) {
-            // Month header row aligned with week columns
-            HStack(spacing: 3) {
-                Color.clear
-                    .frame(width: weekdayWidth, height: 11)
+            // Unified matrix layout guarantees month headers and 7xN day cells share identical column geometry.
+            HeatmapMatrixLayout(
+                weeksCount: grid.count,
+                weekdayWidth: weekdayWidth,
+                spacing: spacing,
+                monthHeaderHeight: monthHeaderHeight,
+                monthHeaderGap: monthHeaderGap,
+                maxCellSize: maxCellSize
+            ) {
                 ForEach(0..<grid.count, id: \.self) { weekIdx in
-                    Color.clear
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 11)
-                        .overlay(alignment: .leading) {
-                            if let label = monthLabels[weekIdx] {
-                                Text(label)
-                                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                                    .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
-                                    .fixedSize()
-                            }
-                        }
+                    if let label = monthLabels[weekIdx] {
+                        Text(label)
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
+                            .fixedSize()
+                    } else {
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                    }
                 }
-            }
 
-            // 7 day rows x (weekday label + week columns) with instant floating hover tooltip
-            VStack(spacing: 3) {
                 ForEach(0..<7, id: \.self) { dayIdx in
-                    HStack(spacing: 3) {
-                        Text(weekdayLabel(for: dayIdx))
-                            .font(.system(size: 9, weight: .medium, design: .rounded))
-                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.72))
-                            .frame(width: weekdayWidth, alignment: .trailing)
+                    Text(weekdayLabel(for: dayIdx))
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.72))
+                        .frame(width: weekdayWidth, alignment: .trailing)
 
-                        ForEach(0..<grid.count, id: \.self) { weekIdx in
-                            let cell = grid[weekIdx][dayIdx]
-                            let ratio = cell.bucket.map { Double($0.totalTokens) / Double(maxTokens) } ?? 0
-                            let isSelected = selectedDateKey != nil && cell.dateKey == selectedDateKey
-                            let isHovered = hoveredTarget?.dateKey == cell.dateKey
-                            let markers = cell.isFuture ? [] : (resetMarkers[cell.dateKey] ?? [])
+                    ForEach(0..<grid.count, id: \.self) { weekIdx in
+                        let cell = grid[weekIdx][dayIdx]
+                        let ratio = cell.bucket.map { Double($0.totalTokens) / Double(maxTokens) } ?? 0
+                        let isSelected = selectedDateKey != nil && cell.dateKey == selectedDateKey
+                        let isHovered = hoveredTarget?.dateKey == cell.dateKey
+                        let markers = cell.isFuture ? [] : (resetMarkers[cell.dateKey] ?? [])
 
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(cellColor(ratio: ratio, isFuture: cell.isFuture))
-                                .frame(maxWidth: .infinity)
-                                .aspectRatio(1, contentMode: .fit)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                        .strokeBorder(
-                                            cellBorderColor(isSelected: isSelected, isHovered: isHovered, markers: markers),
-                                            lineWidth: (isSelected || isHovered) ? 1.5 : (markers.isEmpty ? 0 : 1.3)
-                                        )
-                                )
-                                .overlay(alignment: .topTrailing) {
-                                    if !markers.isEmpty {
-                                        HStack(spacing: 1) {
-                                            ForEach(Array(markers.enumerated()), id: \.offset) { _, marker in
-                                                Circle()
-                                                    .fill(marker.tint)
-                                                    .frame(width: 5.5, height: 5.5)
-                                                    .overlay(
-                                                        Circle()
-                                                            .stroke(AuroraPalette.cardFill(for: colorScheme), lineWidth: 1)
-                                                    )
-                                            }
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(cellColor(ratio: ratio, isFuture: cell.isFuture))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .strokeBorder(
+                                        cellBorderColor(isSelected: isSelected, isHovered: isHovered, markers: markers),
+                                        lineWidth: (isSelected || isHovered) ? 1.5 : (markers.isEmpty ? 0 : 1.3)
+                                    )
+                            )
+                            .overlay(alignment: .topTrailing) {
+                                if !markers.isEmpty {
+                                    HStack(spacing: 1) {
+                                        ForEach(Array(markers.enumerated()), id: \.offset) { _, marker in
+                                            Circle()
+                                                .fill(marker.tint)
+                                                .frame(width: 5.5, height: 5.5)
+                                                .overlay(
+                                                    Circle()
+                                                        .stroke(AuroraPalette.cardFill(for: colorScheme), lineWidth: 1)
+                                                )
                                         }
-                                        .offset(x: 2, y: -2)
                                     }
+                                    .offset(x: 2, y: -2)
                                 }
-                                .scaleEffect(isHovered ? 1.14 : 1.0)
-                                .zIndex(isHovered ? 5 : 0)
-                                .contentShape(Rectangle())
-                                .onHover { hovering in
-                                    guard !cell.isFuture else { return }
-                                    if hovering {
-                                        hoveredTarget = HoveredCellTarget(
-                                            weekIdx: weekIdx,
-                                            dayIdx: dayIdx,
-                                            dateKey: cell.dateKey,
-                                            bucket: cell.bucket,
-                                            markers: markers
-                                        )
-                                    } else if hoveredTarget?.dateKey == cell.dateKey {
-                                        hoveredTarget = nil
-                                    }
+                            }
+                            .scaleEffect(isHovered ? 1.14 : 1.0)
+                            .zIndex(isHovered ? 5 : 0)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                guard !cell.isFuture else { return }
+                                if hovering {
+                                    hoveredTarget = HoveredCellTarget(
+                                        weekIdx: weekIdx,
+                                        dayIdx: dayIdx,
+                                        dateKey: cell.dateKey,
+                                        bucket: cell.bucket,
+                                        markers: markers
+                                    )
+                                } else if hoveredTarget?.dateKey == cell.dateKey {
+                                    hoveredTarget = nil
                                 }
-                                .onTapGesture {
-                                    guard !cell.isFuture else { return }
-                                    onSelectDate?(cell.bucket)
-                                }
-                        }
+                            }
+                            .onTapGesture {
+                                guard !cell.isFuture else { return }
+                                onSelectDate?(cell.bucket)
+                            }
                     }
                 }
             }
             .overlay {
                 if let target = hoveredTarget {
                     GeometryReader { geo in
-                        let gridStartX = weekdayWidth + 4
-                        let cellsWidth = max(1, geo.size.width - gridStartX)
-                        let colStep = cellsWidth / CGFloat(max(1, grid.count))
-                        let rawCenterX = gridStartX + (CGFloat(target.weekIdx) + 0.5) * colStep
+                        let cell = HeatmapMatrixLayout.resolvedCellSize(
+                            totalWidth: geo.size.width,
+                            weeksCount: grid.count,
+                            weekdayWidth: weekdayWidth,
+                            spacing: spacing,
+                            maxCellSize: maxCellSize
+                        )
+                        let gridStartX = weekdayWidth + spacing
+                        let colStep = cell + spacing
+                        let rawCenterX = gridStartX + CGFloat(target.weekIdx) * colStep + cell * 0.5
 
-                        let rowStep = geo.size.height / 7.0
-                        let cellTopY = CGFloat(target.dayIdx) * rowStep
-                        let cellBottomY = CGFloat(target.dayIdx + 1) * rowStep
+                        let gridStartY = monthHeaderHeight + monthHeaderGap
+                        let rowStep = cell + spacing
+                        let cellTopY = gridStartY + CGFloat(target.dayIdx) * rowStep
+                        let cellBottomY = cellTopY + cell
 
                         let halfW = tooltipSize.width / 2
                         let halfH = tooltipSize.height / 2
@@ -659,17 +702,24 @@ public struct ActivityHeatmapGridView: View {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = Calendar.current.timeZone
         var lastMonth = -1
-        return grid.map { weekCol in
-            guard let firstDate = weekCol.first?.date else { return nil }
+        var labels: [String?] = Array(repeating: nil, count: grid.count)
+        for (weekIdx, weekCol) in grid.enumerated() {
+            guard let firstDate = weekCol.first?.date else { continue }
             let month = cal.component(.month, from: firstDate)
-            guard month != lastMonth else { return nil }
+            guard month != lastMonth else { continue }
             lastMonth = month
             if language == .en {
                 let idx = max(0, min(11, month - 1))
-                return Self.enMonthNames[idx]
+                labels[weekIdx] = Self.enMonthNames[idx]
+            } else {
+                labels[weekIdx] = "\(month)月"
             }
-            return "\(month)月"
         }
+        // Avoid crowding the leading partial month when the next month starts within 2 columns.
+        if grid.count > 2, labels[0] != nil, (labels[1] != nil || labels[2] != nil) {
+            labels[0] = nil
+        }
+        return labels
     }
 
     private func weekdayLabel(for dayIdx: Int) -> String {
@@ -740,4 +790,87 @@ public struct ActivityHeatmapGridView: View {
         f.dateFormat = "HH:mm"
         return f
     }()
+}
+
+/// Deterministic SwiftUI `Layout` aligning heatmap month labels, weekday labels, and 7xN square cells.
+private struct HeatmapMatrixLayout: Layout {
+    let weeksCount: Int
+    let weekdayWidth: CGFloat
+    let spacing: CGFloat
+    let monthHeaderHeight: CGFloat
+    let monthHeaderGap: CGFloat
+    let maxCellSize: CGFloat
+
+    static func resolvedCellSize(
+        totalWidth: CGFloat,
+        weeksCount: Int,
+        weekdayWidth: CGFloat,
+        spacing: CGFloat,
+        maxCellSize: CGFloat
+    ) -> CGFloat {
+        let cols = max(1, weeksCount)
+        let available = max(80, totalWidth - weekdayWidth - spacing)
+        let raw = (available - spacing * CGFloat(cols - 1)) / CGFloat(cols)
+        let stepped = floor(raw * 2) / 2
+        return max(6, min(maxCellSize, stepped))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let cols = max(1, weeksCount)
+        let fallbackWidth = weekdayWidth + spacing + CGFloat(cols) * maxCellSize + CGFloat(cols - 1) * spacing
+        let totalWidth = proposal.width ?? fallbackWidth
+        let cell = Self.resolvedCellSize(
+            totalWidth: totalWidth,
+            weeksCount: cols,
+            weekdayWidth: weekdayWidth,
+            spacing: spacing,
+            maxCellSize: maxCellSize
+        )
+        let totalHeight = monthHeaderHeight + monthHeaderGap + 7 * cell + 6 * spacing
+        return CGSize(width: totalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cols = max(1, weeksCount)
+        let expectedCount = cols + 7 * (1 + cols)
+        guard subviews.count >= expectedCount else { return }
+
+        let cell = Self.resolvedCellSize(
+            totalWidth: bounds.width,
+            weeksCount: cols,
+            weekdayWidth: weekdayWidth,
+            spacing: spacing,
+            maxCellSize: maxCellSize
+        )
+        let gridOriginX = bounds.minX + weekdayWidth + spacing
+        let gridOriginY = bounds.minY + monthHeaderHeight + monthHeaderGap
+        let step = cell + spacing
+
+        // Month header labels (indices 0 ..< cols)
+        for weekIdx in 0..<cols {
+            subviews[weekIdx].place(
+                at: CGPoint(x: gridOriginX + CGFloat(weekIdx) * step, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: nil, height: monthHeaderHeight)
+            )
+        }
+
+        // 7 rows of [weekdayLabel, cell_0, ..., cell_{cols-1}]
+        for dayIdx in 0..<7 {
+            let rowBase = cols + dayIdx * (1 + cols)
+            let rowY = gridOriginY + CGFloat(dayIdx) * step
+            subviews[rowBase].place(
+                at: CGPoint(x: bounds.minX, y: rowY + cell * 0.5),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: weekdayWidth, height: cell)
+            )
+            for weekIdx in 0..<cols {
+                subviews[rowBase + 1 + weekIdx].place(
+                    at: CGPoint(x: gridOriginX + CGFloat(weekIdx) * step, y: rowY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: cell, height: cell)
+                )
+            }
+        }
+    }
 }

@@ -913,7 +913,7 @@ private struct DashboardPreviewFrame<Content: View>: View {
 
     var body: some View {
         let scheme: ColorScheme = data.bundle.preferences.theme == .dark ? .dark : .light
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             // Frosted Sidebar
             VStack(alignment: .leading, spacing: 14) {
                 sidebarGroup(title: GQuotaL10n.string(.dashboardGroupOverview, language: lang), items: DashboardNavItem.overviewGroup, scheme: scheme)
@@ -931,8 +931,7 @@ private struct DashboardPreviewFrame<Content: View>: View {
                 }
             }
             .padding(14)
-            .frame(width: 214)
-            .frame(maxHeight: .infinity)
+            .frame(width: 214, height: 790, alignment: .top)
             .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.94))
 
             Divider().overlay(AuroraPalette.dividerColor(for: scheme))
@@ -986,7 +985,8 @@ private struct DashboardPreviewFrame<Content: View>: View {
                     .clipped()
                     .environment(\.dashboardScrollEnabled, false)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: 790, maxHeight: 790, alignment: .top)
+            .clipped()
             .background(AuroraPalette.containerBackground(for: scheme))
         }
         .frame(width: 1180, height: 790, alignment: .topLeading)
