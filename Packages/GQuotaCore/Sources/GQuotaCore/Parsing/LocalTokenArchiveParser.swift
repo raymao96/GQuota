@@ -561,7 +561,8 @@ public enum LocalTokenArchiveParser {
                     cacheReadTokens: step.cacheReadTokens,
                     cacheWriteTokens: step.cacheWriteTokens,
                     totalTokens: step.totalTokens,
-                    estimatedCostUSD: stepCost
+                    estimatedCostUSD: stepCost,
+                    isPriced: est.isPriced
                 ))
             }
 

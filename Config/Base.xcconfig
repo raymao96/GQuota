@@ -1,7 +1,7 @@
 // Base.xcconfig - Shared build configuration (no real Team IDs or secrets)
 PRODUCT_BUNDLE_IDENTIFIER_PREFIX = io.github.gquota
 
-MARKETING_VERSION = 2.0.0
+MARKETING_VERSION = 2.1.0
 CURRENT_PROJECT_VERSION = 7
 
 MACOSX_DEPLOYMENT_TARGET = 14.0

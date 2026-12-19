@@ -212,6 +212,7 @@ public struct SessionCallRecord: Codable, Equatable, Sendable, Identifiable {
     public let cacheWriteTokens: Int
     public let totalTokens: Int
     public let estimatedCostUSD: Double
+    public let isPriced: Bool
 
     public init(
         id: String,
@@ -224,7 +225,8 @@ public struct SessionCallRecord: Codable, Equatable, Sendable, Identifiable {
         cacheReadTokens: Int = 0,
         cacheWriteTokens: Int = 0,
         totalTokens: Int? = nil,
-        estimatedCostUSD: Double
+        estimatedCostUSD: Double,
+        isPriced: Bool = true
     ) {
         let clampedInput = max(0, inputTokens)
         let clampedOutput = max(0, outputTokens)
@@ -244,6 +246,43 @@ public struct SessionCallRecord: Codable, Equatable, Sendable, Identifiable {
         self.cacheWriteTokens = clampedCacheWrite
         self.totalTokens = max(0, totalTokens ?? computedSum)
         self.estimatedCostUSD = estimatedCostUSD.isFinite ? max(0, estimatedCostUSD) : 0
+        self.isPriced = isPriced
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case timestamp
+        case durationSeconds
+        case modelName
+        case inputTokens
+        case outputTokens
+        case thinkingTokens
+        case cacheReadTokens
+        case cacheWriteTokens
+        case totalTokens
+        case estimatedCostUSD
+        case isPriced
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.timestamp = try container.decode(Date.self, forKey: .timestamp)
+        let decodedDuration = try container.decodeIfPresent(TimeInterval.self, forKey: .durationSeconds) ?? 0
+        self.durationSeconds = decodedDuration.isFinite ? max(0, decodedDuration) : 0
+        let decodedModel = try container.decode(String.self, forKey: .modelName)
+        self.modelName = decodedModel.isEmpty ? "Unknown" : decodedModel
+        self.inputTokens = max(0, try container.decode(Int.self, forKey: .inputTokens))
+        self.outputTokens = max(0, try container.decode(Int.self, forKey: .outputTokens))
+        self.thinkingTokens = max(0, try container.decodeIfPresent(Int.self, forKey: .thinkingTokens) ?? 0)
+        self.cacheReadTokens = max(0, try container.decodeIfPresent(Int.self, forKey: .cacheReadTokens) ?? 0)
+        self.cacheWriteTokens = max(0, try container.decodeIfPresent(Int.self, forKey: .cacheWriteTokens) ?? 0)
+        let decodedTotal = max(0, try container.decode(Int.self, forKey: .totalTokens))
+        self.totalTokens = decodedTotal
+        let decodedCost = try container.decode(Double.self, forKey: .estimatedCostUSD)
+        let safeCost = decodedCost.isFinite ? max(0, decodedCost) : 0
+        self.estimatedCostUSD = safeCost
+        self.isPriced = try container.decodeIfPresent(Bool.self, forKey: .isPriced) ?? (safeCost > 0 || decodedTotal == 0)
     }
 }
 

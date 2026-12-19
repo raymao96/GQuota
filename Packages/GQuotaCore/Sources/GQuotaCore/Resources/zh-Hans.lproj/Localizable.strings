@@ -254,6 +254,7 @@
 "dashboard.auth_guide.title" = "未授权本地 Antigravity 文件夹";
 "dashboard.auth_guide.body" = "授权只读访问 ~/.gemini/antigravity 以分析用量。";
 "dashboard.auth_guide.cta" = "前往授权文件夹...";
+"dashboard.models.unpriced_label" = "未计价";
 "dashboard.models.unpriced_note_format" = "未计价：%@ Token";
 "dashboard.models.calls_format" = "%d 次调用";
 "dashboard.projects.sessions_format" = "%d 个会话";

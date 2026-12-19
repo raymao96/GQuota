@@ -67,9 +67,11 @@ public enum TokenCostEstimator {
     }
 
     /// Normalizes raw model IDs, display names, and `MODEL_PLACEHOLDER_M*` identifiers into canonical catalog keys.
+    /// When `catalogModels` is provided, also matches stripped slugs and dot/hyphen candidates directly against remote catalog keys.
     public static func normalizeModelKey(
         _ modelName: String,
-        customAliases: [String: String]? = nil
+        customAliases: [String: String]? = nil,
+        catalogModels: [String: [PricingTierRule]]? = nil
     ) -> String? {
         var cleaned = modelName
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,6 +102,10 @@ public enum TokenCostEstimator {
             || dashed.contains("hydrogen")
             || dashed.contains("gemini-flash-worker-agy") {
             return "gemini-4-hydrogen"
+        }
+
+        if matchesRegex(dashed, pattern: #"(?:^|[^a-z0-9])helium(?:$|[^a-z0-9])"#) {
+            return "gemini-helium"
         }
 
         if matchesAnyPlaceholderCode(cleaned, codes: ["532", "533", "534", "535", "537"])
@@ -179,7 +185,90 @@ public enum TokenCostEstimator {
             return "gpt-4o"
         }
 
+        // Relaxed fallback: match stripped slugs and dot↔hyphen variants against custom aliases or dynamic catalog keys.
+        let candidates = buildModelPricingKeyCandidates(modelName)
+        if let customAliases {
+            for candidate in candidates {
+                if let mapped = customAliases[candidate] {
+                    return mapped
+                }
+            }
+        }
+        if let catalogModels {
+            for candidate in candidates {
+                if catalogModels[candidate] != nil {
+                    return candidate
+                }
+            }
+        }
+
         return nil
+    }
+
+    /// Strips provider prefixes, `Orchestrator (...)` wrappers, and effort/tier suffixes to match remote catalog keys.
+    public static func stripAntigravityModelSuffixes(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.lowercased().hasPrefix("word/") {
+            value = String(value.dropFirst(5))
+        }
+        if let slashIndex = value.lastIndex(of: "/") {
+            let suffix = value[value.index(after: slashIndex)...]
+            if !suffix.isEmpty {
+                value = String(suffix)
+            }
+        }
+        if let orchestratorRange = value.range(
+            of: #"^orchestrator\s*\(([^)]+)\)$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) {
+            let matched = String(value[orchestratorRange])
+            if let open = matched.firstIndex(of: "("),
+               let close = matched.lastIndex(of: ")"),
+               open < close {
+                value = String(matched[matched.index(after: open)..<close]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        let parentheticalPattern = #"\s*\((?:tiered[-_ ]?[^)]*|extra[-_ ]?high|x[-_ ]?high|high|medium|low|extra|minimal|max|orchestrator)\)\s*$"#
+        let trailingSuffixPattern = #"[-_ ]+(?:tiered[-_]+(?:extra[-_]?high|x[-_]?high|high|medium|low|minimal|max)|extra[-_]?high|x[-_]?high|high|medium|low|orchestrator)\s*$"#
+
+        var previous = ""
+        while value != previous {
+            previous = value
+            value = replacingRegex(value, pattern: parentheticalPattern, with: "", caseInsensitive: true)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            value = replacingRegex(value, pattern: trailingSuffixPattern, with: "", caseInsensitive: true)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value
+    }
+
+    /// Converts a raw model identifier into a normalized lowercase slug.
+    public static func normalizeModelSlug(_ raw: String) -> String? {
+        var slug = stripAntigravityModelSuffixes(raw).lowercased()
+        slug = replacingRegex(slug, pattern: #"[\s_]+"#, with: "-")
+        slug = replacingRegex(slug, pattern: #"[^a-z0-9.\-]+"#, with: "-")
+        slug = replacingRegex(slug, pattern: #"-+"#, with: "-")
+        slug = replacingRegex(slug, pattern: #"^[.\-]+|[.\-]+$"#, with: "")
+        return slug.isEmpty ? nil : slug
+    }
+
+    /// Returns ordered key candidates (original slug, dot-to-hyphen, and hyphen-to-dot variants) for pricing lookup.
+    public static func buildModelPricingKeyCandidates(_ raw: String) -> [String] {
+        guard let slug = normalizeModelSlug(raw) else { return [] }
+        var candidates: [String] = []
+        var seen: Set<String> = []
+        let append: (String) -> Void = { item in
+            guard !item.isEmpty, seen.insert(item).inserted else { return }
+            candidates.append(item)
+        }
+
+        append(slug)
+        let dotToHyphen = replacingRegex(slug, pattern: #"(\d)\.(\d)"#, with: "$1-$2")
+        append(dotToHyphen)
+        let hyphenToDot = replacingRegex(slug, pattern: #"(-\d)-(\d)(?=-|$)"#, with: "$1.$2")
+        append(hyphenToDot)
+        return candidates
     }
 
     /// Matches a raw model identifier or display label to a known `ModelPricingRate`,
@@ -193,7 +282,11 @@ public enum TokenCostEstimator {
         calendar: Calendar = .current
     ) -> ModelPricingRate? {
         let activeCatalog = catalog ?? PricingCatalogService.shared.currentCatalog
-        guard let canonicalKey = normalizeModelKey(modelName, customAliases: activeCatalog.aliases),
+        guard let canonicalKey = normalizeModelKey(
+            modelName,
+            customAliases: activeCatalog.aliases,
+            catalogModels: activeCatalog.models
+        ),
               let rules = activeCatalog.models[canonicalKey],
               !rules.isEmpty else {
             return nil
@@ -292,6 +385,7 @@ public enum TokenCostEstimator {
         switch key {
         case "gemini-3.8-flash": return "Gemini 3.8 Flash"
         case "gemini-4-hydrogen": return "Gemini 4 Hydrogen"
+        case "gemini-helium": return "Gemini Helium"
         case "gemini-4-neon": return "Gemini 4 Neon"
         case "gemini-4-carbon": return "Gemini 4 Carbon"
         case "gemini-4-argon": return "Gemini 4 Argon"
@@ -338,5 +432,19 @@ public enum TokenCostEstimator {
         }
         let range = NSRange(input.startIndex..<input.endIndex, in: input)
         return regex.firstMatch(in: input, options: [], range: range) != nil
+    }
+
+    private static func replacingRegex(
+        _ input: String,
+        pattern: String,
+        with template: String,
+        caseInsensitive: Bool = false
+    ) -> String {
+        let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return input
+        }
+        let range = NSRange(input.startIndex..<input.endIndex, in: input)
+        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
     }
 }
