@@ -254,6 +254,7 @@
 "dashboard.auth_guide.title" = "尚未授權本機 Antigravity 資料夾";
 "dashboard.auth_guide.body" = "授權唯讀存取 ~/.gemini/antigravity 以分析用量。";
 "dashboard.auth_guide.cta" = "前往授權資料夾...";
+"dashboard.models.unpriced_label" = "未計價";
 "dashboard.models.unpriced_note_format" = "未計價：%@ Token";
 "dashboard.models.calls_format" = "%d 次呼叫";
 "dashboard.projects.sessions_format" = "%d 個工作階段";
