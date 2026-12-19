@@ -6,6 +6,14 @@
     <description>GQuota macOS updates</description>
     <language>en</language>
     <item>
+      <title>Version 2.1.0 (v2.1.0)</title>
+      <link>https://github.com/raymao96/GQuota/releases/tag/v2.1.0</link>
+      <sparkle:version>9</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+      <pubDate>Sat, 19 Dec 2026 16:09:17 +0000</pubDate>
+      <enclosure url="https://github.com/raymao96/GQuota/releases/download/v2.1.0/GQuota-v2.1.0-macOS.zip" sparkle:edSignature="eK9NHOdXo7KrZ2mn8nXROav1WwRAoG7OdaN5XVcGgVzO5fxvmcxCuVvpA1sXe/uyaSqK5ws4/nOs5ofaJwaBDg==" length="11703549" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 2.0.0 (v2.0.0)</title>
       <link>https://github.com/raymao96/GQuota/releases/tag/v2.0.0</link>
       <sparkle:version>8</sparkle:version>
