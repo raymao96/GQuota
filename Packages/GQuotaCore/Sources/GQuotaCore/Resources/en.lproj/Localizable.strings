@@ -254,6 +254,7 @@
 "dashboard.auth_guide.title" = "Local Antigravity Folder Access Required";
 "dashboard.auth_guide.body" = "Allow read-only access to ~/.gemini/antigravity.";
 "dashboard.auth_guide.cta" = "Authorize Folder...";
+"dashboard.models.unpriced_label" = "Unpriced";
 "dashboard.models.unpriced_note_format" = "Unpriced: %@ tokens";
 "dashboard.models.calls_format" = "%d calls";
 "dashboard.projects.sessions_format" = "%d sessions";

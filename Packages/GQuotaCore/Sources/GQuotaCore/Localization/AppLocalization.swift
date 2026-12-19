@@ -338,6 +338,7 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case dashboardAuthGuideTitle = "dashboard.auth_guide.title"
     case dashboardAuthGuideBody = "dashboard.auth_guide.body"
     case dashboardAuthGuideCTA = "dashboard.auth_guide.cta"
+    case dashboardUnpricedLabel = "dashboard.models.unpriced_label"
     case dashboardUnpricedNoteFormat = "dashboard.models.unpriced_note_format"
     case dashboardModelCallsFormat = "dashboard.models.calls_format"
     case dashboardProjectSessionsFormat = "dashboard.projects.sessions_format"

@@ -223,6 +223,108 @@ final class DashboardAnalyticsTests: XCTestCase {
         XCTAssertEqual(reloadedService.status.version, PricingCatalogService.builtInVersion)
     }
 
+    func testGeminiHeliumRelaxedNormalizationAndRemoteFeedParsing() throws {
+        // 1. Built-in gemini-helium & effort suffix match
+        let heliumRate = try XCTUnwrap(TokenCostEstimator.rate(for: "gemini-helium-high"))
+        XCTAssertEqual(heliumRate.canonicalName, "Gemini Helium")
+        XCTAssertEqual(heliumRate.inputPerMillionUSD, 1.50, accuracy: 1e-6)
+        XCTAssertEqual(heliumRate.outputPerMillionUSD, 7.50, accuracy: 1e-6)
+        XCTAssertEqual(heliumRate.cacheReadPerMillionUSD, 0.075, accuracy: 1e-6)
+
+        // 2. Relaxed normalization matches dynamic remote catalog keys (suffix stripping + dot/hyphen variants)
+        let dynamicCatalog = PricingCatalogPayload(
+            version: "2026-12-19",
+            models: [
+                "gemini-9-xenon": [
+                    PricingTierRule(
+                        inputPerMillionUSD: 1.80,
+                        outputPerMillionUSD: 9.00,
+                        cacheReadPerMillionUSD: 0.09
+                    )
+                ],
+                "future-model-6.5": [
+                    PricingTierRule(
+                        inputPerMillionUSD: 2.50,
+                        outputPerMillionUSD: 12.50,
+                        cacheReadPerMillionUSD: 0.25
+                    )
+                ]
+            ]
+        )
+        let xenonRate = try XCTUnwrap(TokenCostEstimator.rate(for: "google/gemini-9-xenon-high", catalog: dynamicCatalog))
+        XCTAssertEqual(xenonRate.inputPerMillionUSD, 1.80, accuracy: 1e-6)
+
+        let dotVariantRate = try XCTUnwrap(TokenCostEstimator.rate(for: "future-model-6-5 (Medium)", catalog: dynamicCatalog))
+        XCTAssertEqual(dotVariantRate.outputPerMillionUSD, 12.50, accuracy: 1e-6)
+
+        // Truly unknown model not present in catalog must still stay unpriced
+        XCTAssertNil(TokenCostEstimator.rate(for: "gemini-pro-orchestrator-unknown-v9", catalog: dynamicCatalog))
+
+        // 3. LiteLLM parser: priority, above-200k tiering, skipping non-chat/free/ft:/embedding
+        let litellmJSON = """
+        {
+          "sample_spec": { "input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002 },
+          "ft:gpt-4o": { "input_cost_per_token": 0.000005, "output_cost_per_token": 0.000010, "mode": "chat" },
+          "text-embedding-3-large": { "input_cost_per_token": 0.000001, "output_cost_per_token": 0.0, "mode": "embedding" },
+          "vertex_ai/gemini-9-xenon": {
+            "input_cost_per_token": 0.000009,
+            "output_cost_per_token": 0.000045,
+            "mode": "chat"
+          },
+          "gemini/gemini-9-xenon": {
+            "input_cost_per_token": 0.000002,
+            "output_cost_per_token": 0.000010,
+            "cache_read_input_token_cost": 0.0000001,
+            "input_cost_per_token_above_200k_tokens": 0.000004,
+            "output_cost_per_token_above_200k_tokens": 0.000020,
+            "cache_read_input_token_cost_above_200k_tokens": 0.0000002,
+            "mode": "chat"
+          }
+        }
+        """.data(using: .utf8)!
+
+        let litellmModels = try PricingCatalogService.parseLiteLLMPrices(litellmJSON)
+        XCTAssertNil(litellmModels["sample_spec"])
+        XCTAssertNil(litellmModels["ft:gpt-4o"])
+        XCTAssertNil(litellmModels["text-embedding-3-large"])
+
+        let xenonRules = try XCTUnwrap(litellmModels["gemini-9-xenon"])
+        XCTAssertEqual(xenonRules.count, 2)
+        // Higher-priority gemini/ prefix beats vertex_ai/
+        XCTAssertEqual(xenonRules[0].inputPerMillionUSD, 2.00, accuracy: 1e-6)
+        XCTAssertEqual(xenonRules[0].cacheReadPerMillionUSD, 0.10, accuracy: 1e-6)
+        XCTAssertEqual(xenonRules[1].minPromptTokens, 200_001)
+        XCTAssertEqual(xenonRules[1].inputPerMillionUSD, 4.00, accuracy: 1e-6)
+
+        // 4. OpenRouter parser + merge (LiteLLM wins on overlap, OpenRouter fills missing models)
+        let openRouterJSON = """
+        {
+          "data": [
+            {
+              "id": "google/gemini-9-xenon",
+              "pricing": { "prompt": "0.000008", "completion": "0.000040" }
+            },
+            {
+              "id": "google/gemini-10-krypton",
+              "pricing": { "prompt": "0.000003", "completion": "0.000015", "input_cache_read": "0.00000015" }
+            },
+            {
+              "id": "meta/llama-free:free",
+              "pricing": { "prompt": "0", "completion": "0" }
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let openRouterModels = try PricingCatalogService.parseOpenRouterModels(openRouterJSON)
+        XCTAssertEqual(openRouterModels.count, 2)
+
+        let merged = PricingCatalogService.mergeRemotePricingModels(litellm: litellmModels, openRouter: openRouterModels)
+        XCTAssertEqual(merged["gemini-9-xenon"]?.first?.inputPerMillionUSD, 2.00) // LiteLLM wins
+        XCTAssertEqual(merged["gemini-10-krypton"]?.first?.inputPerMillionUSD, 3.00) // OpenRouter fills gap
+        XCTAssertEqual(merged["gemini-10-krypton"]?.first?.cacheReadPerMillionUSD, 0.15)
+    }
+
     // MARK: - QuotaResetDetector
 
     func testQuotaResetDetectorScheduledVsUnexpectedBoundaries() {

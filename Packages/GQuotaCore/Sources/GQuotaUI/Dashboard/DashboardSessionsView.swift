@@ -228,10 +228,16 @@ public struct DashboardSessionsView: View {
                     .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
                     .lineLimit(1)
                 Spacer()
-                Text(TokenCostEstimator.formatUSD(session.estimatedCostUSD))
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
+                if session.isPriced {
+                    Text(TokenCostEstimator.formatUSD(session.estimatedCostUSD))
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
+                } else {
+                    Text(GQuotaL10n.string(.dashboardUnpricedLabel, language: lang))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DashboardPalette.costAmber)
+                }
             }
 
             HStack(spacing: 6) {
@@ -358,16 +364,31 @@ public struct DashboardSessionsView: View {
                         }
                     }
                     Spacer(minLength: 12)
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(TokenCostEstimator.formatUSD(session.estimatedCostUSD))
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
-                            .fixedSize()
-                        Text("USD")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
-                            .fixedSize()
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if session.isPriced {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(TokenCostEstimator.formatUSD(session.estimatedCostUSD))
+                                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
+                                    .fixedSize()
+                                Text("USD")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme).opacity(0.75))
+                                    .fixedSize()
+                            }
+                            if session.unpricedTokens > 0 {
+                                StatusBadgeCapsule(
+                                    label: GQuotaL10n.format(.dashboardUnpricedNoteFormat, language: lang, TokenFormatter.formatCompactCount(session.unpricedTokens)),
+                                    tint: DashboardPalette.costAmber
+                                )
+                            }
+                        } else {
+                            StatusBadgeCapsule(
+                                label: GQuotaL10n.string(.dashboardUnpricedLabel, language: lang),
+                                tint: DashboardPalette.costAmber
+                            )
+                        }
                     }
                 }
 
@@ -376,7 +397,7 @@ public struct DashboardSessionsView: View {
                     metaChip(title: GQuotaL10n.string(.dashboardColTokens, language: lang), value: TokenFormatter.formatCompactCount(session.totalTokens))
                     metaChip(title: GQuotaL10n.string(.dashboardSessionDuration, language: lang), value: formatDuration(session.durationSeconds))
                     metaChip(title: GQuotaL10n.string(.dashboardSessionCalls, language: lang), value: "\(session.callCount)")
-                    metaChip(title: GQuotaL10n.string(.dashboardSessionAvgCallCost, language: lang), value: TokenCostEstimator.formatUSD(avgCallCost))
+                    metaChip(title: GQuotaL10n.string(.dashboardSessionAvgCallCost, language: lang), value: session.isPriced ? TokenCostEstimator.formatUSD(avgCallCost) : "—")
                     metaChip(title: GQuotaL10n.string(.dashboardKpiCache, language: lang), value: TokenFormatter.formatPercent(session.cacheHitRate))
                 }
 
@@ -660,10 +681,16 @@ public struct DashboardSessionsView: View {
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                 }
 
-                Text(TokenCostEstimator.formatUSD(call.estimatedCostUSD))
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
+                if call.isPriced {
+                    Text(TokenCostEstimator.formatUSD(call.estimatedCostUSD))
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(DashboardPalette.antigravityText(for: colorScheme))
+                } else {
+                    Text(GQuotaL10n.string(.dashboardUnpricedLabel, language: lang))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(DashboardPalette.costAmber)
+                }
             }
 
             HStack(spacing: 10) {
