@@ -51,13 +51,27 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
     static let messageHandlerName = "gquotaUsage"
     static let usagePageURL = URL(string: "https://gemini.google.com/usage")!
 
+    private static func jsonStringArrayLiteral(_ values: [String]) -> String {
+        guard let data = try? JSONEncoder().encode(values),
+              let str = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return str
+    }
+
     /// Injected at `atDocumentStart` to passively clone and inspect `fetch`/`XHR` responses
-    /// matching `GEMINI_WEB_GRAPHQL/executeQuery` or `getUsageInfo`/`GXU_FIVE_HOURLY`,
-    /// strictly excluding Google background/telemetry/login-helper endpoints.
-    static let networkHookScript = """
-    (() => {
-        if (window.__gquotaNetworkHookInstalled) { return; }
-        window.__gquotaNetworkHookInstalled = true;
+    /// matching rule-defined `rpcKeywords` (e.g. `GEMINI_WEB_GRAPHQL/executeQuery`, `getUsageInfo`,
+    /// `GXU_FIVE_HOURLY`), strictly excluding Google background/telemetry/login-helper endpoints.
+    static let networkHookScript: String = makeNetworkHookScript(rule: WebAdapterRules.builtInDefault.gemini)
+
+    static func makeNetworkHookScript(rule: WebServiceAdapterRule) -> String {
+        let rpcKeywordsJSON = jsonStringArrayLiteral(rule.rpcKeywords)
+        return """
+        (() => {
+            if (window.__gquotaNetworkHookInstalled) { return; }
+            window.__gquotaNetworkHookInstalled = true;
+
+            const rpcKeywords = \(rpcKeywordsJSON);
 
         const isExcludedSystemEndpoint = (url) => {
             const lower = String(url || '').toLowerCase();
@@ -102,8 +116,18 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                     return;
                 }
 
-                const matchesUrl = u.indexOf('GEMINI_WEB_GRAPHQL/executeQuery') !== -1;
-                const matchesBody = strBody.indexOf('getUsageInfo') !== -1 || strBody.indexOf('GXU_FIVE_HOURLY') !== -1;
+                const uLower = u.toLowerCase();
+                const bodyLower = strBody.toLowerCase();
+                let matchesUrl = u.indexOf('GEMINI_WEB_GRAPHQL/executeQuery') !== -1;
+                let matchesBody = strBody.indexOf('getUsageInfo') !== -1 || strBody.indexOf('GXU_FIVE_HOURLY') !== -1;
+                if (!matchesUrl && !matchesBody) {
+                    for (let i = 0; i < rpcKeywords.length; i++) {
+                        const kw = String(rpcKeywords[i] || '').toLowerCase();
+                        if (!kw) continue;
+                        if (uLower.indexOf(kw) !== -1) { matchesUrl = true; break; }
+                        if (bodyLower.indexOf(kw) !== -1) { matchesBody = true; break; }
+                    }
+                }
                 const isQuotaPayload = (matchesUrl || matchesBody) && (strBody.length > 0 || numStatus === 401 || numStatus === 429);
                 if (isQuotaPayload) {
                     handler.postMessage({ kind: 'payload', url: u, status: numStatus, body: strBody });
@@ -154,9 +178,17 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
         };
     })();
     """
+    }
 
-    static let usageExtractionScript = """
-    (() => {
+    static let usageExtractionScript: String = makeUsageExtractionScript(rule: WebAdapterRules.builtInDefault.gemini)
+
+    static func makeUsageExtractionScript(rule: WebServiceAdapterRule) -> String {
+        let anchorsJSON = jsonStringArrayLiteral(rule.domAnchors.map { $0.lowercased() })
+        let rpcKeywordsJSON = jsonStringArrayLiteral(rule.rpcKeywords)
+        return """
+        (() => {
+            const domAnchors = \(anchorsJSON);
+            const rpcKeywords = \(rpcKeywordsJSON);
         const url = window.location.href || '';
         const title = document.title || '';
         const excludedSelector = [
@@ -396,9 +428,24 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
             return results;
         };
 
+        const hasRuleAnchor = (text) => {
+            const lower = String(text || '').toLowerCase();
+            for (let i = 0; i < domAnchors.length; i++) {
+                if (domAnchors[i] && lower.indexOf(domAnchors[i]) !== -1) return true;
+            }
+            for (let i = 0; i < rpcKeywords.length; i++) {
+                const kw = String(rpcKeywords[i] || '').toLowerCase();
+                if (kw && lower.indexOf(kw) !== -1) return true;
+            }
+            return false;
+        };
+
         const jsonNodes = Array.from(document.querySelectorAll('script[type="application/json"]'))
             .filter(el => !isExcluded(el))
-            .filter(el => /fiveHour|weekly|usageLimits|quota|getUsageInfo|GXU_FIVE_HOURLY/i.test(el.textContent || ''))
+            .filter(el => {
+                const txt = el.textContent || '';
+                return /fiveHour|weekly|usageLimits|quota|getUsageInfo|GXU_FIVE_HOURLY/i.test(txt) || hasRuleAnchor(txt);
+            })
             .filter(el => {
                 const raw = stripXSSIPrefix(el.textContent || '');
                 if (raw.startsWith('{') || raw.startsWith('[')) {
@@ -436,6 +483,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
             .join('\\n');
     })();
     """
+    }
 
     /// Extracts short, sanitized plan/tier badge snippets from header, account, and quota containers,
     /// strictly excluding chat messages, sidebars, editors, and email addresses.
@@ -630,10 +678,14 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
     """
 
     private let sessionStore: GoogleSessionStore
+    private let rulesService: WebAdapterRulesService
     private let postFinishGraceSeconds: TimeInterval
     private let activeFallbackWaitSeconds: TimeInterval
     private let allowLoopbackFallbackForTesting: Bool
     private var hiddenWebView: WKWebView?
+    private var installedRulesVersion: String?
+    private var activeRule: WebServiceAdapterRule = WebAdapterRules.builtInDefault.gemini
+    private var activeRulesVersion: String = WebAdapterRules.builtInDefault.versionLabel
     private var pendingContinuation: CheckedContinuation<Result<String, Error>, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var postFinishTask: Task<Void, Never>?
@@ -654,10 +706,12 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
 
     public convenience init(
         sessionStore: GoogleSessionStore,
+        rulesService: WebAdapterRulesService = .shared,
         postFinishGraceSeconds: TimeInterval = 6.0
     ) {
         self.init(
             sessionStore: sessionStore,
+            rulesService: rulesService,
             postFinishGraceSeconds: postFinishGraceSeconds,
             activeFallbackWaitSeconds: 2.5,
             allowLoopbackFallbackForTesting: false
@@ -666,11 +720,13 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
 
     init(
         sessionStore: GoogleSessionStore,
+        rulesService: WebAdapterRulesService = .shared,
         postFinishGraceSeconds: TimeInterval = 6.0,
         activeFallbackWaitSeconds: TimeInterval = 2.5,
         allowLoopbackFallbackForTesting: Bool = false
     ) {
         self.sessionStore = sessionStore
+        self.rulesService = rulesService
         self.postFinishGraceSeconds = postFinishGraceSeconds
         self.activeFallbackWaitSeconds = activeFallbackWaitSeconds
         self.allowLoopbackFallbackForTesting = allowLoopbackFallbackForTesting
@@ -687,7 +743,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
         if !allowProbeWithoutCookies {
             let hasCookies = await sessionStore.hasActiveSessionCookies()
             guard hasCookies else {
-                lastGraphQLInterceptSummary = "not_signed_in"
+                lastGraphQLInterceptSummary = "not_signed_in rules_version=\(rulesService.status.version)"
                 return FetchOutcome(
                     snapshot: QuotaSnapshot.unauthenticated(service: .gemini, now: now, device: deviceName).withLocalTokens(localTokens),
                     redactedDiagnostic: nil,
@@ -698,6 +754,25 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
             }
         }
 
+        let candidates = rulesService.prioritizedCandidateURLs(for: .gemini)
+        let effectiveCandidates = candidates.isEmpty ? [Self.usagePageURL] : Array(candidates.prefix(3))
+        var lastOutcome: FetchOutcome?
+        for candidateURL in effectiveCandidates {
+            let outcome = await fetchSnapshot(
+                url: candidateURL,
+                previous: previous,
+                localTokens: localTokens,
+                deviceName: deviceName,
+                now: now
+            )
+            lastOutcome = outcome
+            if outcome.snapshot.dataSource.isHealthy || outcome.requiresAuth || outcome.hitRateLimit {
+                return outcome
+            }
+        }
+        if let lastOutcome {
+            return lastOutcome
+        }
         return await fetchSnapshot(
             url: Self.usagePageURL,
             previous: previous,
@@ -746,6 +821,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
                     syncedAt: now,
                     sourceDevice: deviceName
                 )
+                rulesService.recordSuccessfulRoute(for: .gemini, url: lastLoadedURL ?? url, tabKeyword: nil, now: now)
                 return FetchOutcome(
                     snapshot: snap,
                     redactedDiagnostic: lastRedactedStructure,
@@ -838,6 +914,9 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
     }
 
     func loadUsagePageText(url: URL) async -> Result<String, Error> {
+        activeRule = rulesService.currentRules.gemini
+        activeRulesVersion = rulesService.status.version
+
         let webView = ensureHiddenWebView()
 
         cancelPendingLoad(with: CancellationError())
@@ -868,12 +947,17 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
     }
 
     private func ensureHiddenWebView() -> WKWebView {
-        if let existing = hiddenWebView {
+        if let existing = hiddenWebView, installedRulesVersion == activeRulesVersion {
             return existing
+        }
+        if let existing = hiddenWebView {
+            existing.stopLoading()
+            existing.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
+            hiddenWebView = nil
         }
         let config = sessionStore.makeWebViewConfiguration()
         let hookScript = WKUserScript(
-            source: Self.networkHookScript,
+            source: Self.makeNetworkHookScript(rule: activeRule),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         )
@@ -883,6 +967,7 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1024, height: 768), configuration: config)
         webView.customUserAgent = GoogleSessionStore.safariUserAgent
         webView.navigationDelegate = self
+        installedRulesVersion = activeRulesVersion
         hiddenWebView = webView
         return webView
     }
@@ -958,11 +1043,19 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
             || lower.contains("signaler-pa.clients6.google.com")
     }
 
-    static func matchesQuotaURLOrKeywords(url: String, body: String) -> Bool {
+    static func matchesQuotaURLOrKeywords(url: String, body: String, keywords: [String] = WebAdapterRules.builtInDefault.gemini.rpcKeywords) -> Bool {
         if url.contains("GEMINI_WEB_GRAPHQL/executeQuery") {
             return true
         }
-        return body.contains("getUsageInfo") || body.contains("GXU_FIVE_HOURLY")
+        if body.contains("getUsageInfo") || body.contains("GXU_FIVE_HOURLY") {
+            return true
+        }
+        let uLower = url.lowercased()
+        let bodyLower = body.lowercased()
+        return keywords.contains { kw in
+            let lower = kw.lowercased()
+            return !lower.isEmpty && (uLower.contains(lower) || bodyLower.contains(lower))
+        }
     }
 
     private func shouldAllowActiveExecuteQueryFallback(for url: URL?) -> Bool {
@@ -1005,9 +1098,9 @@ public final class GeminiWebAdapterV1: NSObject, GeminiQuotaFetching {
     private func formattedEndpointSummary(prefix: String) -> String {
         let landing = redactedLandingURLDescription
         if observedEndpoints.isEmpty {
-            return "\(prefix) landing=\(landing)"
+            return "\(prefix) rules_version=\(activeRulesVersion) landing=\(landing)"
         }
-        return "\(prefix) landing=\(landing) endpoints=[\(observedEndpoints.joined(separator: ", "))]"
+        return "\(prefix) rules_version=\(activeRulesVersion) landing=\(landing) endpoints=[\(observedEndpoints.joined(separator: ", "))]"
     }
 
     private func performSingleActiveExecuteQuery(
@@ -1121,7 +1214,7 @@ extension GeminiWebAdapterV1: WKScriptMessageHandler {
             return
         }
 
-        guard Self.matchesQuotaURLOrKeywords(url: urlString, body: body) else {
+        guard Self.matchesQuotaURLOrKeywords(url: urlString, body: body, keywords: activeRule.rpcKeywords) else {
             return
         }
 
@@ -1234,7 +1327,7 @@ extension GeminiWebAdapterV1: WKNavigationDelegate {
         }
 
         // Layer 2: DOM + SSR <script> extraction (excluding preloaded query definitions)
-        webView.evaluateJavaScript(Self.usageExtractionScript) { [weak self] result, error in
+        webView.evaluateJavaScript(Self.makeUsageExtractionScript(rule: activeRule)) { [weak self] result, error in
             Task { @MainActor [weak self] in
                 guard let self,
                       self.activeGeneration == generation,

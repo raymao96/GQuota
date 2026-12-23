@@ -115,6 +115,12 @@ public struct QuotaSnapshot: Codable, Equatable, Sendable {
         self.sourceDevice = sourceDevice
     }
 
+    /// True when the snapshot carries real quota ratios (live or stale cached),
+    /// as opposed to `.authRequired` or `.parseError` placeholders.
+    public var hasUsableQuota: Bool {
+        dataSource.isHealthy || dataSource == .stale
+    }
+
     /// Returns a copy preserving existing quota values while updating `dataSource` (e.g. `.stale` / `.authRequired`).
     public func withDataSource(_ newSource: SnapshotDataSource) -> QuotaSnapshot {
         QuotaSnapshot(

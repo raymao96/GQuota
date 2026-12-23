@@ -163,7 +163,22 @@ public struct StyleBPoolCardView: View {
                     }
                 }
                 Spacer()
-                if !isInitialLoading && !snapshot.dataSource.isHealthy {
+                if !isInitialLoading && snapshot.dataSource == .stale {
+                    let syncText = QuotaErrorFormatter.formatSyncTimestamp(
+                        snapshot.syncedAt,
+                        relativeTo: referenceDate
+                    )
+                    let label = GQuotaL10n.format(
+                        QuotaErrorFormatter.isNetworkError(errorDetail) ? .uiOfflineLastSyncedFormat : .uiLastSyncedFormat,
+                        language: lang,
+                        syncText
+                    )
+                    StatusBadgeCapsule(
+                        label: label,
+                        tint: AuroraPalette.statusTint(for: .stale),
+                        isSubtle: true
+                    )
+                } else if !isInitialLoading && !snapshot.dataSource.isHealthy {
                     StatusDotPill(source: snapshot.dataSource, compact: false)
                 }
             }
@@ -205,14 +220,13 @@ public struct StyleBPoolCardView: View {
                 }
                 .padding(.vertical, 6)
             } else if snapshot.dataSource == .parseError {
+                let friendlyError = QuotaErrorFormatter.friendlyMessage(from: errorDetail, language: lang)
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: compactLayout ? 12 : 14))
                         .foregroundStyle(AuroraPalette.statusTint(for: .parseError))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(errorDetail?.isEmpty == false
-                            ? errorDetail!
-                            : GQuotaL10n.string(.uiQuotaUnavailableDetail, language: lang))
+                        Text(friendlyError ?? GQuotaL10n.string(.uiQuotaUnavailableDetail, language: lang))
                             .font(.system(size: compactLayout ? 10.5 : 11, weight: .medium))
                             .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
                             .fixedSize(horizontal: false, vertical: true)

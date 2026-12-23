@@ -39,7 +39,7 @@ class CommitEntry:
     bullets: list[str] = field(default_factory=list)
 
 
-def run_git(*args: str, check: bool = False) -> str:
+def run_git(*args: str, check: bool = False, strip: bool = True) -> str:
     proc = subprocess.run(
         ["git", *args],
         capture_output=True,
@@ -48,7 +48,7 @@ def run_git(*args: str, check: bool = False) -> str:
     )
     if proc.returncode != 0:
         return ""
-    return proc.stdout.strip()
+    return proc.stdout.strip() if strip else proc.stdout
 
 
 def semver_key(tag: str) -> tuple[int, int, int, int, str] | None:
@@ -108,9 +108,9 @@ def read_commits(rev: str, prev_tag: str) -> list[CommitEntry]:
     stop_timestamp: int | None = None
 
     if prev_tag and is_ancestor(prev_tag, rev):
-        raw = run_git("log", "--no-merges", f"--format={fmt}", f"{prev_tag}..{rev}")
+        raw = run_git("log", "--no-merges", f"--format={fmt}", f"{prev_tag}..{rev}", strip=False)
     else:
-        raw = run_git("log", "--no-merges", f"--format={fmt}", rev)
+        raw = run_git("log", "--no-merges", f"--format={fmt}", rev, strip=False)
         if prev_tag:
             stop_subject = run_git("show", "-s", "--format=%s", prev_tag)
             ts_str = run_git("show", "-s", "--format=%ct", prev_tag)
@@ -119,7 +119,7 @@ def read_commits(rev: str, prev_tag: str) -> list[CommitEntry]:
 
     entries: list[CommitEntry] = []
     for record in raw.split(sep_rec):
-        record = record.strip()
+        record = record.strip("\r\n")
         if not record:
             continue
         parts = record.split(sep_fld)

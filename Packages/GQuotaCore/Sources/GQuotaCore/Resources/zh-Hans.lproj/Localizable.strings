@@ -329,3 +329,17 @@
 "settings.local_diagnostics_description" = "导出本地诊断信息，不含账号或敏感凭据。";
 "popover.local_rescan_help" = "重新扫描本地用量记录";
 "menu.about_gquota" = "关于 GQuota";
+"dashboard.status.signed_in_offline" = "已登录 · 离线";
+"popover.status.offline" = "离线";
+"ui.offline_last_synced_format" = "离线 · 上次同步 %@";
+"ui.last_synced_format" = "上次同步 %@";
+"ui.retry" = "重试";
+"ui.offline_banner_title" = "暂无法获取云端配额";
+"ui.offline_banner_default_body" = "当前无法连接云端服务，您的账号仍保持登录状态，请在恢复连接后重试。";
+"error.network_connection_lost" = "网络连接中断，请检查网络后重试。";
+"error.network_timed_out" = "连接超时，请稍后重试。";
+"error.network_unreachable" = "无法连接云端服务，请检查网络后重试。";
+"popover.subtitle.using_cached_data" = "使用缓存数据";
+"popover.local_summary.resume_cloud_settings" = "前往设置开启云端同步";
+"settings.sync_cloud_quotas" = "同步云端配额";
+"settings.cloud_sync_paused_note" = "已暂停云端同步，仅显示本地用量（保留登录状态）。";

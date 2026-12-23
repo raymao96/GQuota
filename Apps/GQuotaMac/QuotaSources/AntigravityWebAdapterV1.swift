@@ -58,58 +58,43 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     static let messageHandlerName = "gquotaAntigravityUsage"
-    static let webPageURL = URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models")!
-    static let settingsFallbackURL = URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models")!
+    static let webPageURL = URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")!
+    static let settingsFallbackURL = URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")!
 
-    static let quotaKeywords: [String] = [
-        "retrieveuserquotasummary",
-        "retrieveuserquota",
-        "fetchavailablemodels",
-        "listavailablemodels",
-        "getuserstatus",
-        "getquota",
-        "getcredits",
-        "aicredits",
-        "credits",
-        "usagelimits",
-        "modelquota",
-        "baselinequota",
-        "getusageinfo",
-        "remainingfraction",
-        "percentageused",
-        "windowrefreshesat",
-        "resettime",
-        "quota"
-    ]
+    static let quotaKeywords: [String] = WebAdapterRules.builtInDefault.antigravity.rpcKeywords
+
+    private static func jsonStringArrayLiteral(_ values: [String]) -> String {
+        guard let data = try? JSONEncoder().encode(values),
+              let str = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return str
+    }
+
+    private static func jsonStringLiteral(_ value: String?) -> String {
+        guard let value,
+              let data = try? JSONEncoder().encode(value),
+              let str = String(data: data, encoding: .utf8) else {
+            return "null"
+        }
+        return str
+    }
 
     /// Injected at `atDocumentStart` to passively clone and inspect `fetch`/`XHR` responses
-    /// containing quota keywords or Antigravity `$rpc` endpoints without mutating page requests
+    /// containing rule-defined quota keywords or Antigravity `$rpc` endpoints without mutating page requests
     /// or reading conversations/code.
-    static let networkHookScript = """
-    (() => {
-        if (window.__gquotaAntigravityHookInstalled) { return; }
-        window.__gquotaAntigravityHookInstalled = true;
+    static let networkHookScript: String = makeNetworkHookScript(rule: WebAdapterRules.builtInDefault.antigravity)
 
-        const keywords = [
-            'retrieveuserquotasummary',
-            'retrieveuserquota',
-            'fetchavailablemodels',
-            'listavailablemodels',
-            'getuserstatus',
-            'getquota',
-            'getcredits',
-            'aicredits',
-            'credits',
-            'usagelimits',
-            'modelquota',
-            'baselinequota',
-            'getusageinfo',
-            'remainingfraction',
-            'percentageused',
-            'windowrefreshesat',
-            'resettime',
-            'quota'
-        ];
+    static func makeNetworkHookScript(rule: WebServiceAdapterRule) -> String {
+        let keywordsJSON = jsonStringArrayLiteral(rule.rpcKeywords.map { $0.lowercased() })
+        let anchorsJSON = jsonStringArrayLiteral(rule.domAnchors.map { $0.lowercased() })
+        return """
+        (() => {
+            if (window.__gquotaAntigravityHookInstalled) { return; }
+            window.__gquotaAntigravityHookInstalled = true;
+
+            const keywords = \(keywordsJSON);
+            const domAnchors = \(anchorsJSON);
 
         const isExcludedSystemEndpoint = (url) => {
             const lower = String(url || '').toLowerCase();
@@ -236,12 +221,18 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
                     if (target) text += ' ' + String(target.innerText || target.textContent || '');
                 }
                 const lower = text.toLowerCase();
-                const anchor = lower.indexOf('models & usage');
-                const fallbackAnchor = anchor !== -1 ? anchor : lower.indexOf('weekly limit remaining');
-                if (fallbackAnchor !== -1 && /[0-9]{1,3}(?:\\.[0-9]+)?[ ]*%/.test(text.slice(Math.max(0, fallbackAnchor - 40), fallbackAnchor + 2400))) {
-                    const sliced = text.slice(Math.max(0, fallbackAnchor - 40), fallbackAnchor + 2400);
-                    handler.postMessage({ kind: 'dom_quota', url: String(location.href || ''), status: 200, body: sliced });
-                    return true;
+                let anchorIdx = -1;
+                for (let i = 0; i < domAnchors.length; i++) {
+                    const idx = lower.indexOf(domAnchors[i]);
+                    if (idx !== -1) { anchorIdx = idx; break; }
+                }
+                if (anchorIdx !== -1) {
+                    const sliceStart = Math.max(0, anchorIdx - 160);
+                    const sliced = text.slice(sliceStart, sliceStart + 2800);
+                    if (/[0-9]{1,3}(?:\\.[0-9]+)?[ ]*%/.test(sliced)) {
+                        handler.postMessage({ kind: 'dom_quota', url: String(location.href || ''), status: 200, body: sliced });
+                        return true;
+                    }
                 }
             } catch (_) {}
             return false;
@@ -260,153 +251,228 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         scheduleFrameScan();
     })();
     """
+    }
 
-    /// Deep-traverses Light DOM + Shadow DOM to locate the `Models & Usage` quota panel,
-    /// clicking `Settings` -> `Models` if not yet open, without reloading the SPA.
-    static let settingsNavigationScript = """
-    (() => {
-        const collectDeepRoots = (root, out) => {
-            if (!root) return;
-            out.push(root);
-            const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-            for (let i = 0; i < all.length; i++) {
-                if (all[i].shadowRoot) {
-                    collectDeepRoots(all[i].shadowRoot, out);
-                }
-            }
-        };
+    /// Deep-traverses Light DOM + Shadow DOM to locate the quota panel using rule-defined
+    /// `domAnchors` and multi-candidate sidebar tab traversal (`settingsButtonKeywords` -> `navigationTabKeywords`).
+    static let settingsNavigationScript: String = makeSettingsNavigationScript(rule: WebAdapterRules.builtInDefault.antigravity)
 
-        const roots = [];
-        collectDeepRoots(document, roots);
-        const iframes = Array.from(document.querySelectorAll('iframe'));
-        let firstIfrSrc = '';
-        for (const frame of iframes) {
-            if (!firstIfrSrc && frame.src) {
-                try {
-                    const u = new URL(frame.src, location.href);
-                    firstIfrSrc = u.origin + u.pathname;
-                } catch (_) {
-                    firstIfrSrc = String(frame.src).split('?')[0].slice(0, 80);
-                }
-            }
-            try {
-                if (frame.contentDocument) collectDeepRoots(frame.contentDocument, roots);
-            } catch (_) {}
+    static func makeSettingsNavigationScript(
+        rule: WebServiceAdapterRule,
+        preferredTabKeyword: String? = nil
+    ) -> String {
+        var orderedTabs: [String] = []
+        if let preferred = preferredTabKeyword?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !preferred.isEmpty {
+            orderedTabs.append(preferred)
         }
-
-        let combinedText = '';
-        for (const r of roots) {
-            const target = r === document ? document.body : r;
-            if (!target) continue;
-            combinedText += '\\n' + String(target.innerText || target.textContent || '');
-        }
-        const lowerText = combinedText.toLowerCase();
-        const hasModelsUsage = lowerText.indexOf('models & usage') !== -1
-            || lowerText.indexOf('weekly limit remaining') !== -1
-            || lowerText.indexOf('five hour limit remaining') !== -1;
-        const hasPct = /\\d{1,3}(?:\\.\\d+)?\\s*%/.test(combinedText);
-
-        if (hasModelsUsage && hasPct) {
-            return { action: 'already_open', diag: 'ready(len=' + combinedText.length + ',ifr=' + iframes.length + ')' };
-        }
-
-        const isUsable = (el) => {
-            if (!el || el.disabled) return false;
-            const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-            if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
-            return true;
-        };
-
-        const findBestTarget = (matcher) => {
-            const interactiveSel = 'button, a, [role="tab"], [role="menuitem"], [role="button"]';
-            for (const r of roots) {
-                const found = r.querySelectorAll ? r.querySelectorAll(interactiveSel) : [];
-                for (let i = 0; i < found.length; i++) {
-                    const el = found[i];
-                    if (!isUsable(el) || (el.children && el.children.length > 5)) continue;
-                    if (matcher(el)) return el;
-                }
+        for kw in rule.navigationTabKeywords {
+            let clean = kw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !clean.isEmpty && !orderedTabs.contains(clean) {
+                orderedTabs.append(clean)
             }
-            let deepest = null;
-            for (const r of roots) {
-                const found = r.querySelectorAll ? r.querySelectorAll('li, div, span') : [];
-                for (let i = 0; i < found.length; i++) {
-                    const el = found[i];
-                    if (!isUsable(el) || (el.children && el.children.length > 3)) continue;
-                    if (matcher(el)) {
-                        const interactiveAncestor = el.closest ? el.closest(interactiveSel) : null;
-                        if (interactiveAncestor && isUsable(interactiveAncestor)) return interactiveAncestor;
-                        deepest = el;
+        }
+        let tabsJSON = jsonStringArrayLiteral(orderedTabs)
+        let settingsJSON = jsonStringArrayLiteral(rule.settingsButtonKeywords.map { $0.lowercased() })
+        let anchorsJSON = jsonStringArrayLiteral(rule.domAnchors.map { $0.lowercased() })
+        return """
+        (() => {
+            const tabKeywords = \(tabsJSON);
+            const settingsKeywords = \(settingsJSON);
+            const domAnchors = \(anchorsJSON);
+            const maxTabVisits = 5;
+            const clickCooldownMs = 1200;
+
+            const collectDeepRoots = (root, out) => {
+                if (!root) return;
+                out.push(root);
+                const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+                for (let i = 0; i < all.length; i++) {
+                    if (all[i].shadowRoot) {
+                        collectDeepRoots(all[i].shadowRoot, out);
                     }
                 }
+            };
+
+            const roots = [];
+            collectDeepRoots(document, roots);
+            const iframes = Array.from(document.querySelectorAll('iframe'));
+            let firstIfrSrc = '';
+            for (const frame of iframes) {
+                if (!firstIfrSrc && frame.src) {
+                    try {
+                        const u = new URL(frame.src, location.href);
+                        firstIfrSrc = u.origin + u.pathname;
+                    } catch (_) {
+                        firstIfrSrc = String(frame.src).split('?')[0].slice(0, 80);
+                    }
+                }
+                try {
+                    if (frame.contentDocument) collectDeepRoots(frame.contentDocument, roots);
+                } catch (_) {}
             }
-            return deepest;
-        };
 
-        const modelsEl = findBestTarget((el) => {
-            const text = String(el.innerText || el.textContent || '').trim().toLowerCase();
-            return text === 'models' || text === 'models & usage' || text === '模型';
-        });
-        const settingsEl = findBestTarget((el) => {
-            const text = String(el.innerText || el.textContent || '').trim().toLowerCase();
-            const aria = String(el.getAttribute && el.getAttribute('aria-label') || '').trim().toLowerCase();
-            return text === 'settings' || text === '設定' || aria === 'settings';
-        });
-
-        const fireClick = (el) => {
-            try {
-                el.scrollIntoView && el.scrollIntoView({ block: 'center' });
-                const opts = { bubbles: true, cancelable: true, view: window };
-                el.dispatchEvent(new PointerEvent('pointerdown', opts));
-                el.dispatchEvent(new MouseEvent('mousedown', opts));
-                el.dispatchEvent(new PointerEvent('pointerup', opts));
-                el.dispatchEvent(new MouseEvent('mouseup', opts));
-                el.dispatchEvent(new MouseEvent('click', opts));
-                el.click();
-            } catch (_) {
-                try { el.click(); } catch (__) {}
+            let combinedText = '';
+            for (const r of roots) {
+                const target = r === document ? document.body : r;
+                if (!target) continue;
+                combinedText += '\\n' + String(target.innerText || target.textContent || '');
             }
-        };
+            const lowerText = combinedText.toLowerCase();
+            let hasModelsUsage = false;
+            for (let i = 0; i < domAnchors.length; i++) {
+                if (lowerText.indexOf(domAnchors[i]) !== -1) {
+                    hasModelsUsage = true;
+                    break;
+                }
+            }
+            const hasLimitWord = /(weekly|five hour|5-hour|5 hour|limit|refresh)/i.test(lowerText);
+            const hasPct = /\\d{1,3}(?:\\.\\d+)?\\s*%/.test(combinedText);
 
-        const safeTitle = String(document.title || '')
-            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '<email>')
-            .slice(0, 48);
+            if ((hasModelsUsage || hasLimitWord) && hasPct && (hasModelsUsage || /(remaining|used|refresh|reset)/i.test(lowerText))) {
+                return { action: 'already_open', matchedKeyword: window.__gquotaLastClickedTab || '', diag: 'ready(len=' + combinedText.length + ',ifr=' + iframes.length + ')' };
+            }
 
-        let diag = 'len=' + combinedText.length
-            + ',mu=' + (hasModelsUsage ? 1 : 0)
-            + ',pct=' + (hasPct ? 1 : 0)
-            + ',mTab=' + (modelsEl ? modelsEl.tagName.toLowerCase() : 0)
-            + ',sBtn=' + (settingsEl ? settingsEl.tagName.toLowerCase() : 0)
-            + ',ifr=' + iframes.length;
-        if (safeTitle) diag += ',title=' + safeTitle;
-        if (firstIfrSrc) diag += ',ifrSrc=' + firstIfrSrc;
+            const isUsable = (el) => {
+                if (!el || el.disabled) return false;
+                const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+                return true;
+            };
 
-        const nowMs = Date.now();
-        const modelsAttempts = window.__gquotaModelsAttempts || 0;
-        const lastModelsClick = window.__gquotaLastModelsClick || 0;
-        if (modelsEl && modelsAttempts < 4 && (nowMs - lastModelsClick) >= 1600) {
-            window.__gquotaModelsAttempts = modelsAttempts + 1;
-            window.__gquotaLastModelsClick = nowMs;
-            fireClick(modelsEl);
-            return { action: 'clicked', matchedKeyword: 'models', diag };
-        }
-        const settingsAttempts = window.__gquotaSettingsAttempts || 0;
-        const lastSettingsClick = window.__gquotaLastSettingsClick || 0;
-        if (!modelsEl && settingsEl && settingsAttempts < 3 && (nowMs - lastSettingsClick) >= 1600) {
-            window.__gquotaSettingsAttempts = settingsAttempts + 1;
-            window.__gquotaLastSettingsClick = nowMs;
-            fireClick(settingsEl);
-            return { action: 'clicked_settings', matchedKeyword: 'settings', diag };
-        }
-        return { action: 'waiting', diag };
-    })();
-    """
+            const findBestTarget = (matcher) => {
+                const interactiveSel = 'button, a, [role="tab"], [role="menuitem"], [role="button"]';
+                for (const r of roots) {
+                    const found = r.querySelectorAll ? r.querySelectorAll(interactiveSel) : [];
+                    for (let i = 0; i < found.length; i++) {
+                        const el = found[i];
+                        if (!isUsable(el) || (el.children && el.children.length > 5)) continue;
+                        if (matcher(el)) return el;
+                    }
+                }
+                let deepest = null;
+                for (const r of roots) {
+                    const found = r.querySelectorAll ? r.querySelectorAll('li, div, span') : [];
+                    for (let i = 0; i < found.length; i++) {
+                        const el = found[i];
+                        if (!isUsable(el) || (el.children && el.children.length > 3)) continue;
+                        if (matcher(el)) {
+                            const interactiveAncestor = el.closest ? el.closest(interactiveSel) : null;
+                            if (interactiveAncestor && isUsable(interactiveAncestor)) return interactiveAncestor;
+                            deepest = el;
+                        }
+                    }
+                }
+                return deepest;
+            };
+
+            const getElLabel = (el) => String(el.innerText || el.textContent || '').trim().toLowerCase();
+            const getElAria = (el) => String((el.getAttribute && el.getAttribute('aria-label')) || '').trim().toLowerCase();
+
+            const findCandidateTab = (visited) => {
+                for (let k = 0; k < tabKeywords.length; k++) {
+                    const kw = tabKeywords[k];
+                    if (visited.indexOf(kw) !== -1) continue;
+                    const exact = findBestTarget((el) => {
+                        const text = getElLabel(el);
+                        const aria = getElAria(el);
+                        return text === kw || aria === kw;
+                    });
+                    if (exact) return { el: exact, keyword: kw };
+                }
+                for (let k = 0; k < tabKeywords.length; k++) {
+                    const kw = tabKeywords[k];
+                    if (kw.length < 4 || visited.indexOf(kw) !== -1) continue;
+                    const partial = findBestTarget((el) => {
+                        const text = getElLabel(el);
+                        const aria = getElAria(el);
+                        if (text.length > 48 && aria.length > 48) return false;
+                        return text.indexOf(kw) !== -1 || aria.indexOf(kw) !== -1;
+                    });
+                    if (partial) return { el: partial, keyword: kw };
+                }
+                return null;
+            };
+
+            const settingsEl = findBestTarget((el) => {
+                const text = getElLabel(el);
+                const aria = getElAria(el);
+                return settingsKeywords.indexOf(text) !== -1 || settingsKeywords.indexOf(aria) !== -1;
+            });
+
+            const fireClick = (el) => {
+                try {
+                    el.scrollIntoView && el.scrollIntoView({ block: 'center' });
+                    const opts = { bubbles: true, cancelable: true, view: window };
+                    el.dispatchEvent(new PointerEvent('pointerdown', opts));
+                    el.dispatchEvent(new MouseEvent('mousedown', opts));
+                    el.dispatchEvent(new PointerEvent('pointerup', opts));
+                    el.dispatchEvent(new MouseEvent('mouseup', opts));
+                    el.dispatchEvent(new MouseEvent('click', opts));
+                    el.click();
+                } catch (_) {
+                    try { el.click(); } catch (__) {}
+                }
+            };
+
+            const visited = Array.isArray(window.__gquotaVisitedTabs) ? window.__gquotaVisitedTabs : [];
+            const nextCandidate = visited.length < maxTabVisits ? findCandidateTab(visited) : null;
+
+            const safeTitle = String(document.title || '')
+                .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '<email>')
+                .slice(0, 48);
+
+            let diag = 'len=' + combinedText.length
+                + ',mu=' + (hasModelsUsage ? 1 : 0)
+                + ',pct=' + (hasPct ? 1 : 0)
+                + ',mTab=' + (nextCandidate ? nextCandidate.keyword : 0)
+                + ',sBtn=' + (settingsEl ? settingsEl.tagName.toLowerCase() : 0)
+                + ',visited=' + visited.length
+                + ',ifr=' + iframes.length;
+            if (safeTitle) diag += ',title=' + safeTitle;
+            if (firstIfrSrc) diag += ',ifrSrc=' + firstIfrSrc;
+
+            const nowMs = Date.now();
+            const lastTabClick = window.__gquotaLastTabClick || 0;
+            if (nextCandidate && (nowMs - lastTabClick) >= clickCooldownMs) {
+                visited.push(nextCandidate.keyword);
+                window.__gquotaVisitedTabs = visited;
+                window.__gquotaLastClickedTab = nextCandidate.keyword;
+                window.__gquotaLastTabClick = nowMs;
+                fireClick(nextCandidate.el);
+                return { action: 'clicked', matchedKeyword: nextCandidate.keyword, diag };
+            }
+
+            const settingsAttempts = window.__gquotaSettingsAttempts || 0;
+            const lastSettingsClick = window.__gquotaLastSettingsClick || 0;
+            if (!nextCandidate && visited.length === 0 && settingsEl && settingsAttempts < 3 && (nowMs - lastSettingsClick) >= 1600) {
+                window.__gquotaSettingsAttempts = settingsAttempts + 1;
+                window.__gquotaLastSettingsClick = nowMs;
+                fireClick(settingsEl);
+                return { action: 'clicked_settings', matchedKeyword: 'settings', diag };
+            }
+            return { action: 'waiting', diag };
+        })();
+        """
+    }
 
     /// Scans only quota/usage DOM blocks and SSR `<script>` tags for quota percentage / remaining
     /// fraction / reset time snippets (strictly excluding conversations, prompts, code editors, and PII),
     /// and collects allowlisted static UI navigation labels for redacted diagnostics.
-    static let quotaDOMAndSSRScanScript = """
-    (() => {
+    static let quotaDOMAndSSRScanScript: String = makeQuotaDOMAndSSRScanScript(rule: WebAdapterRules.builtInDefault.antigravity)
+
+    static func makeQuotaDOMAndSSRScanScript(rule: WebServiceAdapterRule) -> String {
+        let anchorsJSON = jsonStringArrayLiteral(rule.domAnchors.map { $0.lowercased() })
+        let baseSSR = ["remainingFraction", "percentageUsed", "retrieveUserQuotaSummary", "retrieveUserQuota", "fetchAvailableModels", "listAvailableModels", "getUsageInfo", "modelQuota", "baselineQuota"]
+        var mergedSSR: [String] = baseSSR
+        for kw in rule.rpcKeywords where !mergedSSR.contains(where: { $0.caseInsensitiveCompare(kw) == .orderedSame }) {
+            mergedSSR.append(kw)
+        }
+        let ssrKeywordsJSON = jsonStringArrayLiteral(mergedSSR)
+        return """
+        (() => {
+            const domAnchors = \(anchorsJSON);
+            const ssrKeywords = \(ssrKeywordsJSON);
         const excludedSelector = [
             'pre',
             'code',
@@ -490,12 +556,12 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         };
 
         const ssrPayloads = [];
-        const ssrKeywords = ['remainingFraction', 'percentageUsed', 'retrieveUserQuotaSummary', 'retrieveUserQuota', 'fetchAvailableModels', 'listAvailableModels', 'getUsageInfo', 'modelQuota', 'baselineQuota'];
         const scripts = Array.from(document.querySelectorAll('script')).filter(el => !isExcluded(el));
         for (const el of scripts) {
             const raw = stripXSSIPrefix(el.textContent || '');
             if (!raw) continue;
-            const matchedKw = ssrKeywords.find(kw => raw.indexOf(kw) !== -1);
+            const rawLower = raw.toLowerCase();
+            const matchedKw = ssrKeywords.find(kw => rawLower.indexOf(kw.toLowerCase()) !== -1);
             if (!matchedKw) continue;
 
             if (raw.startsWith('{') || raw.startsWith('[')) {
@@ -548,11 +614,11 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             if (!txt) continue;
             if (/\\d{1,3}(?:\\.\\d+)?\\s*%/i.test(txt)
                 && /(5h|5-hour|5 hour|five hour|weekly|week|remaining|used|reset|refresh|quota|credit|用量|配額|額度|剩餘|已用)/i.test(txt)) {
-                quotaTextSnippets.push(txt.slice(0, 2000));
+                quotaTextSnippets.push(txt.slice(0, 2800));
             }
         }
 
-        // Deep fallback: walk Light DOM + open Shadow Roots + same-origin iframes for "Models & Usage"
+        // Deep fallback: walk Light DOM + open Shadow Roots + same-origin iframes for "Usage" / "Models & Usage"
         if (quotaTextSnippets.length === 0) {
             const collectText = (root) => {
                 if (!root) return '';
@@ -585,10 +651,14 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
                 } catch (_) {}
             }
             const lowerDeep = deepText.toLowerCase();
-            const anchorIdx = lowerDeep.indexOf('models & usage');
-            const fallbackIdx = anchorIdx !== -1 ? anchorIdx : lowerDeep.indexOf('weekly limit remaining');
+            let fallbackIdx = -1;
+            for (let i = 0; i < domAnchors.length; i++) {
+                const idx = lowerDeep.indexOf(domAnchors[i]);
+                if (idx !== -1) { fallbackIdx = idx; break; }
+            }
             if (fallbackIdx !== -1) {
-                const sliced = deepText.slice(Math.max(0, fallbackIdx - 40), fallbackIdx + 2400);
+                const sliceStart = Math.max(0, fallbackIdx - 160);
+                const sliced = deepText.slice(sliceStart, sliceStart + 2800);
                 if (/\\d{1,3}(?:\\.\\d+)?\\s*%/i.test(sliced)) {
                     quotaTextSnippets.push(sliced);
                 }
@@ -634,9 +704,14 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             '[role="dialog"]'
         ].join(', '))).filter(el => !isExcluded(el));
         for (const el of planContainers.slice(0, 20)) {
-            const clone = el.cloneNode(true);
-            clone.querySelectorAll(excludedSelector + ', script, style').forEach(n => n.remove());
-            const txt = (clone.innerText || clone.textContent || '').trim();
+            let txt = '';
+            if (el.querySelector && !el.querySelector(excludedSelector + ', script, style')) {
+                txt = (el.innerText || el.textContent || '').trim();
+            } else {
+                const clone = el.cloneNode(true);
+                clone.querySelectorAll(excludedSelector + ', script, style').forEach(n => n.remove());
+                txt = (clone.innerText || clone.textContent || '').trim();
+            }
             if (!txt) continue;
             const parts = txt.split(/[\\n\\r|·•]+/);
             for (const part of parts) {
@@ -653,20 +728,27 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
 
         return {
             ssrPayloads,
-            domQuotaText: quotaTextSnippets.join('\\n').slice(0, 2500),
+            domQuotaText: quotaTextSnippets.join('\\n').slice(0, 3200),
             domPlanSnippets,
             staticNavItems
         };
     })();
     """
+    }
 
     private let sessionStore: GoogleSessionStore
+    private let rulesService: WebAdapterRulesService
     private let postFinishGraceSeconds: TimeInterval
     private let homeWaitBeforeSettingsNavSeconds: TimeInterval
     private let settingsNavWaitSeconds: TimeInterval
     private let allowLoopbackSettingsNavigationForTesting: Bool
     private var hiddenWebView: WKWebView?
     private var offscreenHostWindow: NSWindow?
+    private var installedRulesVersion: String?
+    private var activeRule: WebServiceAdapterRule = WebAdapterRules.builtInDefault.antigravity
+    private var activeRulesVersion: String = WebAdapterRules.builtInDefault.versionLabel
+    private var activePreferredTabKeyword: String?
+    private var lastMatchedTabKeyword: String?
     private var pendingContinuation: CheckedContinuation<Result<LoadCompletion, Error>, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var postFinishTask: Task<Void, Never>?
@@ -690,10 +772,12 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
 
     public convenience init(
         sessionStore: GoogleSessionStore,
+        rulesService: WebAdapterRulesService = .shared,
         postFinishGraceSeconds: TimeInterval = 16.0
     ) {
         self.init(
             sessionStore: sessionStore,
+            rulesService: rulesService,
             postFinishGraceSeconds: postFinishGraceSeconds,
             homeWaitBeforeSettingsNavSeconds: 1.0,
             settingsNavWaitSeconds: 10.0,
@@ -703,12 +787,14 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
 
     init(
         sessionStore: GoogleSessionStore,
+        rulesService: WebAdapterRulesService = .shared,
         postFinishGraceSeconds: TimeInterval = 6.0,
         homeWaitBeforeSettingsNavSeconds: TimeInterval = 2.0,
         settingsNavWaitSeconds: TimeInterval = 3.5,
         allowLoopbackSettingsNavigationForTesting: Bool = false
     ) {
         self.sessionStore = sessionStore
+        self.rulesService = rulesService
         self.postFinishGraceSeconds = postFinishGraceSeconds
         self.homeWaitBeforeSettingsNavSeconds = homeWaitBeforeSettingsNavSeconds
         self.settingsNavWaitSeconds = settingsNavWaitSeconds
@@ -726,7 +812,7 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         if !allowProbeWithoutCookies {
             let hasCookies = await sessionStore.hasActiveSessionCookies()
             guard hasCookies else {
-                lastInterceptSummary = "not_signed_in"
+                lastInterceptSummary = "not_signed_in rules_version=\(rulesService.status.version) cached_tab=\(rulesService.cachedRoute(for: .antigravity)?.tabKeyword ?? "<none>")"
                 lastObservedHTTPStatus = nil
                 return FetchOutcome(
                     snapshot: QuotaSnapshot.unauthenticated(service: .antigravity, now: now, device: deviceName)
@@ -739,6 +825,25 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             }
         }
 
+        let candidates = rulesService.prioritizedCandidateURLs(for: .antigravity)
+        let effectiveCandidates = candidates.isEmpty ? [Self.webPageURL] : Array(candidates.prefix(3))
+        var lastOutcome: FetchOutcome?
+        for candidateURL in effectiveCandidates {
+            let outcome = await fetchSnapshot(
+                url: candidateURL,
+                previous: previous,
+                localTokens: localTokens,
+                deviceName: deviceName,
+                now: now
+            )
+            lastOutcome = outcome
+            if outcome.snapshot.dataSource.isHealthy || outcome.requiresAuth || outcome.hitRateLimit {
+                return outcome
+            }
+        }
+        if let lastOutcome {
+            return lastOutcome
+        }
         return await fetchSnapshot(
             url: Self.webPageURL,
             previous: previous,
@@ -823,6 +928,12 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
                         syncedAt: now,
                         sourceDevice: deviceName
                     )
+                    rulesService.recordSuccessfulRoute(
+                        for: .antigravity,
+                        url: lastLoadedURL ?? url,
+                        tabKeyword: lastMatchedTabKeyword,
+                        now: now
+                    )
                     return FetchOutcome(
                         snapshot: snap,
                         redactedDiagnostic: lastRedactedStructure,
@@ -856,6 +967,11 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     func loadWebPage(url: URL, now: Date = Date()) async -> Result<LoadCompletion, Error> {
+        activeRule = rulesService.currentRules.antigravity
+        activeRulesVersion = rulesService.status.version
+        activePreferredTabKeyword = rulesService.cachedRoute(for: .antigravity)?.tabKeyword
+        lastMatchedTabKeyword = nil
+
         let webView = ensureHiddenWebView()
 
         cancelPendingLoad(with: CancellationError())
@@ -906,13 +1022,21 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     private func ensureHiddenWebView() -> WKWebView {
-        if let existing = hiddenWebView {
+        if let existing = hiddenWebView, installedRulesVersion == activeRulesVersion {
             return existing
+        }
+        if let existing = hiddenWebView {
+            existing.stopLoading()
+            existing.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
+            hiddenWebView = nil
+            offscreenHostWindow?.contentView = nil
+            offscreenHostWindow?.close()
+            offscreenHostWindow = nil
         }
         let config = sessionStore.makeWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let hookScript = WKUserScript(
-            source: Self.networkHookScript,
+            source: Self.makeNetworkHookScript(rule: activeRule),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         )
@@ -939,6 +1063,7 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         hostWindow.contentView = webView
         hostWindow.orderBack(nil)
 
+        installedRulesVersion = activeRulesVersion
         offscreenHostWindow = hostWindow
         hiddenWebView = webView
         return webView
@@ -1030,9 +1155,9 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
             || lower.contains("getuserstatus")
     }
 
-    static func matchesQuotaSignal(url: String, body: String) -> Bool {
+    static func matchesQuotaSignal(url: String, body: String, keywords: [String] = quotaKeywords) -> Bool {
         let combined = "\(url)\n\(body)".lowercased()
-        return quotaKeywords.contains { combined.contains($0) }
+        return keywords.contains { combined.contains($0.lowercased()) }
     }
 
     private func shouldAttemptSettingsNavigation(for url: URL?) -> Bool {
@@ -1229,7 +1354,10 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     private func formattedEndpointSummary(prefix: String) -> String {
-        var parts = ["\(prefix) landing=\(redactedLandingURLDescription)"]
+        let effectiveCachedTab = lastMatchedTabKeyword ?? activePreferredTabKeyword ?? "<none>"
+        var parts = [
+            "\(prefix) rules_version=\(activeRulesVersion) cached_tab=\(effectiveCachedTab) landing=\(redactedLandingURLDescription)"
+        ]
         if let diag = lastDOMProbeDiag, !diag.isEmpty {
             parts.append("dom_probe=\(diag)")
         }
@@ -1251,7 +1379,8 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     private func scanPageForQuotaAndNav(on webView: WKWebView) async -> String? {
-        guard let raw = try? await webView.evaluateJavaScript(Self.quotaDOMAndSSRScanScript),
+        let script = Self.makeQuotaDOMAndSSRScanScript(rule: activeRule)
+        guard let raw = try? await webView.evaluateJavaScript(script),
               let dict = raw as? [String: Any] else {
             return nil
         }
@@ -1296,7 +1425,11 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
     }
 
     private func triggerSingleSettingsNavigation(on webView: WKWebView, currentURL: URL?) async {
-        guard let raw = try? await webView.evaluateJavaScript(Self.settingsNavigationScript),
+        let script = Self.makeSettingsNavigationScript(
+            rule: activeRule,
+            preferredTabKeyword: activePreferredTabKeyword
+        )
+        guard let raw = try? await webView.evaluateJavaScript(script),
               let dict = raw as? [String: Any],
               let action = dict["action"] as? String else {
             return
@@ -1304,8 +1437,11 @@ public final class AntigravityWebAdapterV1: NSObject, AntigravityQuotaFetching {
         if let diag = dict["diag"] as? String {
             lastDOMProbeDiag = diag
         }
-        if let matchedKeyword = dict["matchedKeyword"] as? String {
+        if let matchedKeyword = dict["matchedKeyword"] as? String, !matchedKeyword.isEmpty {
             recordStaticNavItems([matchedKeyword])
+            if action == "clicked" || (action == "already_open" && lastMatchedTabKeyword == nil) {
+                lastMatchedTabKeyword = matchedKeyword.lowercased()
+            }
         }
         if let updatedURL = webView.url {
             lastLoadedURL = updatedURL
@@ -1364,7 +1500,7 @@ extension AntigravityWebAdapterV1: WKScriptMessageHandler {
             return
         }
 
-        guard Self.matchesQuotaSignal(url: urlString, body: body) else {
+        guard Self.matchesQuotaSignal(url: urlString, body: body, keywords: activeRule.rpcKeywords) else {
             if !body.isEmpty, Self.isAntigravityRPCEndpoint(urlString) {
                 recordObservedRPCSkeleton(endpoint: redactedEndpoint, body: body)
                 inspectRPCBodyForSubscriptionTier(endpoint: redactedEndpoint, body: body)

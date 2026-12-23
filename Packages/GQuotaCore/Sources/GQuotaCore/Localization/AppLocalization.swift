@@ -117,6 +117,11 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case uiQuotaUnavailableDetail = "ui.quota_unavailable_detail"
     case uiUpdatingData = "ui.updating_data"
     case uiWidgetPlaceholderSubtitle = "ui.widget_placeholder_subtitle"
+    case uiOfflineLastSyncedFormat = "ui.offline_last_synced_format"
+    case uiLastSyncedFormat = "ui.last_synced_format"
+    case uiRetry = "ui.retry"
+    case uiOfflineBannerTitle = "ui.offline_banner_title"
+    case uiOfflineBannerDefaultBody = "ui.offline_banner_default_body"
 
     // Menu Bar Popover
     case popoverManualRefreshHelp = "popover.manual_refresh_help"
@@ -133,6 +138,7 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case popoverStatusUpdating = "popover.status.updating"
     case popoverStatusActive = "popover.status.active"
     case popoverStatusLocalOnly = "popover.status.local_only"
+    case popoverStatusOffline = "popover.status.offline"
     case popoverUnauthTitle = "popover.unauth.title"
     case popoverUnauthBody = "popover.unauth.body"
     case popoverLocalSummaryTitle = "popover.local_summary.title"
@@ -224,6 +230,7 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case dashboardNavSettings = "dashboard.nav.settings"
     case dashboardStatusConnected = "dashboard.status.connected"
     case dashboardStatusDisconnected = "dashboard.status.disconnected"
+    case dashboardStatusSignedInOffline = "dashboard.status.signed_in_offline"
     case dashboardRange7D = "dashboard.range.7d"
     case dashboardRange30D = "dashboard.range.30d"
     case dashboardRange90D = "dashboard.range.90d"
@@ -415,6 +422,17 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case settingsLocalModeSignInPrompt = "settings.local_mode_sign_in_prompt"
     case settingsLocalDiagnosticsDescription = "settings.local_diagnostics_description"
     case popoverLocalRescanHelp = "popover.local_rescan_help"
+
+    // Network & Offline Error Messages
+    case errorNetworkConnectionLost = "error.network_connection_lost"
+    case errorNetworkTimedOut = "error.network_timed_out"
+    case errorNetworkUnreachable = "error.network_unreachable"
+
+    // Cloud Quota Sync Toggle & Popover Cache Subtitle
+    case popoverSubtitleUsingCachedData = "popover.subtitle.using_cached_data"
+    case popoverResumeCloudInSettings = "popover.local_summary.resume_cloud_settings"
+    case settingsSyncCloudQuotas = "settings.sync_cloud_quotas"
+    case settingsCloudSyncPausedNote = "settings.cloud_sync_paused_note"
 }
 
 /// Thread-safe, bundle-backed localization resolver that works identically across `swift test` and `xcodebuild`.

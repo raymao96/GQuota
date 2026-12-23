@@ -30,6 +30,7 @@ public final class QuotaAppViewModel: ObservableObject {
     @Published public private(set) var efficiencyMetrics: DashboardEfficiencyMetrics = .empty
     @Published public private(set) var localSyncStatus: LocalArchiveSyncStatus = .empty
     @Published public private(set) var pricingCatalogStatus: PricingCatalogStatus = PricingCatalogService.shared.status
+    @Published public private(set) var webAdapterRulesStatus: WebAdapterRulesStatus = WebAdapterRulesService.shared.status
     @Published public private(set) var isRescanningLocalArchive: Bool = false
     @Published public private(set) var isLocalOnlyMode: Bool = false
     @Published public private(set) var localPopoverSummary: LocalUsagePopoverSummary = LocalUsagePopoverSummary()
@@ -155,7 +156,9 @@ public final class QuotaAppViewModel: ObservableObject {
             rescheduleBackgroundTimer()
 
             Task {
-                await refreshPricingCatalog()
+                async let pricingTask: Void = refreshPricingCatalog()
+                async let rulesTask: Void = refreshWebAdapterRules()
+                _ = await (pricingTask, rulesTask)
                 await syncSessionStateOnLaunch()
             }
         }
@@ -177,6 +180,21 @@ public final class QuotaAppViewModel: ObservableObject {
 
     public func setShowLocalTokens(_ show: Bool) {
         updatePreferences { $0.showLocalTokens = show }
+    }
+
+    public func setSyncCloudQuotas(_ enabled: Bool) {
+        let wasEnabled = bundle.preferences.syncCloudQuotas
+        updatePreferences { $0.syncCloudQuotas = enabled }
+        if !enabled {
+            statusMessage = nil
+            return
+        }
+        if !wasEnabled && bundle.isSignedIn {
+            throttleGuard.clearHalt()
+            Task {
+                await performRefresh(isManual: true, bypassCooldown: true)
+            }
+        }
     }
 
     public func setMenuBarFocus(_ focus: MenuBarPoolFocus) {
@@ -255,6 +273,8 @@ public final class QuotaAppViewModel: ObservableObject {
         let hasCookies = await sessionStore.hasActiveSessionCookies()
         await refreshLocalTokensOnly()
 
+        guard bundle.preferences.syncCloudQuotas else { return }
+
         let hadSignedInSnapshot = bundle.isSignedIn || bundle.isGeminiSignedIn || bundle.isAntigravitySignedIn
         if hasCookies || hadSignedInSnapshot {
             await performRefresh(isManual: false)
@@ -287,13 +307,15 @@ public final class QuotaAppViewModel: ObservableObject {
         let hasCookies = await sessionStore.hasActiveSessionCookies()
         throttleGuard.clearHalt()
         let now = Date()
+        var nextPrefs = bundle.preferences
         if hasCookies {
             isLocalOnlyMode = false
+            nextPrefs.syncCloudQuotas = true
         }
         bundle = QuotaSnapshotBundle(
             gemini: bundle.gemini,
             antigravity: bundle.antigravity,
-            preferences: bundle.preferences,
+            preferences: nextPrefs,
             isSignedIn: hasCookies,
             isGeminiSignedIn: hasCookies,
             isAntigravitySignedIn: hasCookies,
@@ -357,9 +379,16 @@ public final class QuotaAppViewModel: ObservableObject {
 
     public func requestManualRefresh() {
         Task {
-            await refreshPricingCatalog()
+            async let pricingTask: Void = refreshPricingCatalog()
+            async let rulesTask: Void = refreshWebAdapterRules()
+            _ = await (pricingTask, rulesTask)
             await performRefresh(isManual: true)
         }
+    }
+
+    public func refreshWebAdapterRules() async {
+        let updated = await WebAdapterRulesService.shared.refreshFromRemoteIfNeeded()
+        webAdapterRulesStatus = updated
     }
 
     public func refreshPricingCatalog() async {
@@ -374,6 +403,10 @@ public final class QuotaAppViewModel: ObservableObject {
 
     func performRefresh(isManual: Bool, bypassCooldown: Bool = false, now: Date = Date()) async {
         guard !isRefreshing else { return }
+        guard bundle.preferences.syncCloudQuotas else {
+            await refreshLocalTokensOnly(now: now, forceRescan: isManual)
+            return
+        }
 
         if isManual {
             if !bypassCooldown, case .failure(.manualCooldown(let remaining)) = throttleGuard.canPerformManualRefresh(at: now) {
@@ -432,7 +465,7 @@ public final class QuotaAppViewModel: ObservableObject {
                 : nil
             geminiOutcome = outcome
 
-            let resolved = self.resolveGeminiSnapshot(outcome: outcome, cliTokens: geminiLocalTokens, now: now)
+            let resolved = self.resolveGeminiSnapshot(outcome: outcome, previous: previousGemini, cliTokens: geminiLocalTokens, now: now)
             let geminiSignedIn = shouldAttemptSignedInProbe && (outcome != nil) && (outcome?.requiresAuth != true)
             let anySignedIn = geminiSignedIn || self.bundle.isAntigravitySignedIn
             var nextPrefs = self.bundle.preferences
@@ -473,7 +506,7 @@ public final class QuotaAppViewModel: ObservableObject {
             agyOutcome = fetched.outcome
             agyUsedConnectRPC = fetched.usedConnectRPC
 
-            let resolved = self.resolveAntigravitySnapshot(outcome: fetched.outcome, desktopTokens: desktopTokens, now: now)
+            let resolved = self.resolveAntigravitySnapshot(outcome: fetched.outcome, previous: previousAgy, desktopTokens: desktopTokens, now: now)
             let agySignedIn = (shouldAttemptSignedInProbe || fetched.usedConnectRPC) && (fetched.outcome != nil) && (fetched.outcome?.requiresAuth != true)
             let anySignedIn = self.bundle.isGeminiSignedIn || agySignedIn
             var nextPrefs = self.bundle.preferences
@@ -502,8 +535,8 @@ public final class QuotaAppViewModel: ObservableObject {
         await geminiTask.value
         await agyTask.value
 
-        let resolvedGemini = resolveGeminiSnapshot(outcome: geminiOutcome, cliTokens: geminiLocalTokens, now: now)
-        let resolvedAgy = resolveAntigravitySnapshot(outcome: agyOutcome, desktopTokens: desktopTokens, now: now)
+        let resolvedGemini = resolveGeminiSnapshot(outcome: geminiOutcome, previous: previousGemini, cliTokens: geminiLocalTokens, now: now)
+        let resolvedAgy = resolveAntigravitySnapshot(outcome: agyOutcome, previous: previousAgy, desktopTokens: desktopTokens, now: now)
         let geminiErrorDetail = resolvedGemini.errorDetail
         let agyErrorDetail = resolvedAgy.errorDetail
 
@@ -527,7 +560,11 @@ public final class QuotaAppViewModel: ObservableObject {
         } else {
             throttleGuard.clearHalt()
             if let geminiErrorDetail, let agyErrorDetail {
-                statusMessage = "Gemini: \(geminiErrorDetail) | Antigravity: \(agyErrorDetail)"
+                if geminiErrorDetail == agyErrorDetail {
+                    statusMessage = geminiErrorDetail
+                } else {
+                    statusMessage = "Gemini: \(geminiErrorDetail) | Antigravity: \(agyErrorDetail)"
+                }
             } else if let geminiErrorDetail {
                 statusMessage = "Gemini: \(geminiErrorDetail)"
             } else if let agyErrorDetail {
@@ -563,6 +600,7 @@ public final class QuotaAppViewModel: ObservableObject {
 
     private func resolveGeminiSnapshot(
         outcome: GeminiWebAdapterV1.FetchOutcome?,
+        previous: QuotaSnapshot,
         cliTokens: LocalTokens,
         now: Date
     ) -> (snapshot: QuotaSnapshot, errorDetail: String?) {
@@ -587,11 +625,16 @@ public final class QuotaAppViewModel: ObservableObject {
             )
             return (snapshot, nil)
         }
-        return (outcome.snapshot, outcome.errorDetail)
+        let sanitizedDetail = QuotaErrorFormatter.sanitizeForStorage(outcome.errorDetail)
+        if !outcome.requiresAuth && outcome.snapshot.dataSource == .parseError && previous.hasUsableQuota {
+            return (previous.withDataSource(.stale).withLocalTokens(cliTokens), sanitizedDetail)
+        }
+        return (outcome.snapshot, sanitizedDetail)
     }
 
     private func resolveAntigravitySnapshot(
         outcome: AntigravityWebAdapterV1.FetchOutcome?,
+        previous: QuotaSnapshot,
         desktopTokens: LocalTokens,
         now: Date
     ) -> (snapshot: QuotaSnapshot, errorDetail: String?) {
@@ -616,7 +659,11 @@ public final class QuotaAppViewModel: ObservableObject {
             )
             return (snapshot, nil)
         }
-        return (outcome.snapshot, outcome.errorDetail)
+        let sanitizedDetail = QuotaErrorFormatter.sanitizeForStorage(outcome.errorDetail)
+        if !outcome.requiresAuth && outcome.snapshot.dataSource == .parseError && previous.hasUsableQuota {
+            return (previous.withDataSource(.stale).withLocalTokens(desktopTokens), sanitizedDetail)
+        }
+        return (outcome.snapshot, sanitizedDetail)
     }
 
     private func fetchAntigravityOutcome(
@@ -649,31 +696,40 @@ public final class QuotaAppViewModel: ObservableObject {
                     previousAntigravity: previousAgy,
                     now: now
                 )
-                if case .success(let geminiPool, let agyPool, let endpointFilename, let structure) = rpcResult,
-                   let primaryPool = geminiPool ?? agyPool {
-                    let secondary: SecondaryPoolQuota? = if geminiPool != nil, let claudePool = agyPool {
-                        SecondaryPoolQuota(
-                            displayName: "Claude / GPT",
-                            fiveHour: claudePool.fiveHour,
-                            weekly: claudePool.weekly
+                switch rpcResult {
+                case .success(let geminiPool, let agyPool, let endpointFilename, let structure):
+                    if let primaryPool = geminiPool ?? agyPool {
+                        let secondary: SecondaryPoolQuota? = if geminiPool != nil, let claudePool = agyPool {
+                            SecondaryPoolQuota(
+                                displayName: "Claude / GPT",
+                                fiveHour: claudePool.fiveHour,
+                                weekly: claudePool.weekly
+                            )
+                        } else {
+                            nil
+                        }
+                        lastConnectRPCSummary = "connected(\(endpointFilename))"
+                        lastConnectRPCStructure = structure
+                        let snap = QuotaSnapshot(
+                            service: .antigravity,
+                            fiveHour: primaryPool.fiveHour,
+                            weekly: primaryPool.weekly,
+                            secondaryPool: secondary,
+                            trendPoints: previousAgy.trendPoints,
+                            localTokens: desktopTokens,
+                            dataSource: .localCache,
+                            syncedAt: now,
+                            sourceDevice: deviceName
                         )
-                    } else {
-                        nil
+                        return (AntigravityWebAdapterV1.FetchOutcome(snapshot: snap, redactedDiagnostic: structure, errorDetail: nil, hitRateLimit: false, requiresAuth: false), true)
                     }
-                    lastConnectRPCSummary = "connected(\(endpointFilename))"
-                    lastConnectRPCStructure = structure
-                    let snap = QuotaSnapshot(
-                        service: .antigravity,
-                        fiveHour: primaryPool.fiveHour,
-                        weekly: primaryPool.weekly,
-                        secondaryPool: secondary,
-                        trendPoints: previousAgy.trendPoints,
-                        localTokens: desktopTokens,
-                        dataSource: .localCache,
-                        syncedAt: now,
-                        sourceDevice: deviceName
-                    )
-                    return (AntigravityWebAdapterV1.FetchOutcome(snapshot: snap, redactedDiagnostic: structure, errorDetail: nil, hitRateLimit: false, requiresAuth: false), true)
+                    lastConnectRPCSummary = "parse_error(missing_pool)"
+                case .notRunning:
+                    lastConnectRPCSummary = "not_running"
+                case .permissionDenied:
+                    lastConnectRPCSummary = "permission_denied"
+                case .parseError(let reason, _):
+                    lastConnectRPCSummary = "parse_error(\(reason))"
                 }
             }
             return (webOutcome, false)
@@ -981,7 +1037,7 @@ public final class QuotaAppViewModel: ObservableObject {
 
     private func updateMenuBarPresentation() {
         let ratio = PaceCalculator.sparkRingRatio(
-            snapshots: bundle.allSnapshots,
+            snapshots: bundle.preferences.syncCloudQuotas ? bundle.allSnapshots : [],
             focus: bundle.preferences.menuBarFocus,
             mode: bundle.preferences.displayMode
         )

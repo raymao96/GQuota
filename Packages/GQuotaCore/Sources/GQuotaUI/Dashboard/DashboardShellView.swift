@@ -11,6 +11,7 @@ public struct DashboardShellView<SettingsContent: View>: View {
     public let isLocalOnlyMode: Bool
 
     public var onRescan: () -> Void
+    public var onRefreshQuota: (() -> Void)?
     public var onExportJSON: () -> Void
     public var onExportCSV: () -> Void
     public var onExportScreenshot: () -> Void
@@ -27,27 +28,29 @@ public struct DashboardShellView<SettingsContent: View>: View {
 
     @State private var projectSessionFilter: String?
     @State private var showingConnectionPopover = false
-    @State private var dismissedSignInGate = false
-    @State private var dismissedSignInBanner = false
 
     private var lang: AppLanguage {
         GQuotaL10n.resolveViewLanguage(explicitLanguage: explicitLanguage, environmentLocale: environmentLocale)
     }
 
-    private var isUnauthenticated: Bool {
-        !data.bundle.isSignedIn
-            || (data.bundle.gemini.dataSource == .authRequired
-                && data.bundle.antigravity.dataSource == .authRequired)
+    /// True when the user has not signed in or has paused cloud quota syncing.
+    public static func isEffectiveLocalMode(for bundle: QuotaSnapshotBundle) -> Bool {
+        !bundle.isSignedIn || !bundle.preferences.syncCloudQuotas
     }
 
-    private var effectiveLocalOnlyMode: Bool {
-        isLocalOnlyMode || dismissedSignInGate
+    /// Redirects `.quotasResets` back to `.overview` whenever effective local mode is active.
+    public static func resolvedSelection(
+        _ current: DashboardNavItem,
+        for bundle: QuotaSnapshotBundle
+    ) -> DashboardNavItem {
+        if isEffectiveLocalMode(for: bundle), current == .quotasResets {
+            return .overview
+        }
+        return current
     }
 
-    private var shouldShowSignInGate: Bool {
-        isUnauthenticated
-            && selection != .settings
-            && !effectiveLocalOnlyMode
+    private var isEffectiveLocalMode: Bool {
+        Self.isEffectiveLocalMode(for: data.bundle)
     }
 
     public init(
@@ -57,6 +60,7 @@ public struct DashboardShellView<SettingsContent: View>: View {
         selectedSource: Binding<UsageSourceFilter> = .constant(.all),
         isLocalOnlyMode: Bool = false,
         onRescan: @escaping () -> Void = {},
+        onRefreshQuota: (() -> Void)? = nil,
         onExportJSON: @escaping () -> Void = {},
         onExportCSV: @escaping () -> Void = {},
         onExportScreenshot: @escaping () -> Void = {},
@@ -73,6 +77,7 @@ public struct DashboardShellView<SettingsContent: View>: View {
         self._selectedSource = selectedSource
         self.isLocalOnlyMode = isLocalOnlyMode
         self.onRescan = onRescan
+        self.onRefreshQuota = onRefreshQuota
         self.onExportJSON = onExportJSON
         self.onExportCSV = onExportCSV
         self.onExportScreenshot = onExportScreenshot
@@ -91,23 +96,17 @@ public struct DashboardShellView<SettingsContent: View>: View {
             sidebarContent(scheme: resolvedScheme)
                 .navigationSplitViewColumnWidth(min: 204, ideal: 218, max: 250)
         } detail: {
-            ZStack {
-                if shouldShowSignInGate {
-                    signInWelcomeView(scheme: resolvedScheme)
-                } else {
-                    detailContent
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DashboardPalette.canvasBackground(for: resolvedScheme))
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    Text(selection.title(for: lang))
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AuroraPalette.primaryText(for: resolvedScheme))
-                }
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DashboardPalette.canvasBackground(for: resolvedScheme))
+                .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        Text(selection.title(for: lang))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AuroraPalette.primaryText(for: resolvedScheme))
+                    }
 
-                if selection != .settings && !shouldShowSignInGate {
+                    if selection != .settings {
                     if selection != .quotasResets {
                         ToolbarItem(placement: .principal) {
                             HStack(spacing: 10) {
@@ -164,17 +163,27 @@ public struct DashboardShellView<SettingsContent: View>: View {
         .navigationTitle("")
         .environment(\.colorScheme, resolvedScheme)
         .onAppear {
-            if isUnauthenticated && selection == .quotasResets {
-                selection = .overview
+            let resolved = Self.resolvedSelection(selection, for: data.bundle)
+            if resolved != selection {
+                selection = resolved
             }
         }
-        .onChange(of: isUnauthenticated) { _, nowUnauthenticated in
-            if nowUnauthenticated {
-                dismissedSignInGate = false
-                dismissedSignInBanner = false
-                if selection != .settings {
-                    selection = .overview
-                }
+        .onChange(of: data.bundle.isSignedIn) { _, _ in
+            let resolved = Self.resolvedSelection(selection, for: data.bundle)
+            if resolved != selection {
+                selection = resolved
+            }
+        }
+        .onChange(of: data.bundle.preferences.syncCloudQuotas) { _, _ in
+            let resolved = Self.resolvedSelection(selection, for: data.bundle)
+            if resolved != selection {
+                selection = resolved
+            }
+        }
+        .onChange(of: selection) { _, newSelection in
+            let resolved = Self.resolvedSelection(newSelection, for: data.bundle)
+            if resolved != newSelection {
+                selection = resolved
             }
         }
     }
@@ -258,8 +267,6 @@ public struct DashboardShellView<SettingsContent: View>: View {
                         .buttonStyle(.plain)
 
                         Button {
-                            dismissedSignInGate = true
-                            dismissedSignInBanner = false
                             onEnterLocalOnlyMode?()
                         } label: {
                             Text(GQuotaL10n.string(.dashboardSignInGateSkip, language: lang))
@@ -316,7 +323,7 @@ public struct DashboardShellView<SettingsContent: View>: View {
     }
 
     private func sidebarContent(scheme: ColorScheme) -> some View {
-        let overviewItems: [DashboardNavItem] = isUnauthenticated ? [.overview] : DashboardNavItem.overviewGroup
+        let overviewItems: [DashboardNavItem] = isEffectiveLocalMode ? [.overview] : DashboardNavItem.overviewGroup
         return List(selection: $selection) {
             Section(GQuotaL10n.string(.dashboardGroupOverview, language: lang)) {
                 ForEach(overviewItems) { item in
@@ -412,10 +419,22 @@ public struct DashboardShellView<SettingsContent: View>: View {
                 }
             )
         case .quotasResets:
-            DashboardQuotasResetsView(
-                data: data,
-                onSignIn: onOpenSignIn
-            )
+            if isEffectiveLocalMode {
+                DashboardOverviewView(
+                    data: data,
+                    showSignInBanner: false,
+                    onDismissSignInBanner: nil,
+                    onSignIn: onOpenSignIn,
+                    onAuthorizeDirectory: onAuthorizeDirectory,
+                    onOpenQuotasResets: {}
+                )
+            } else {
+                DashboardQuotasResetsView(
+                    data: data,
+                    onSignIn: onOpenSignIn,
+                    onRetry: onRefreshQuota
+                )
+            }
         case .sessions:
             DashboardSessionsView(
                 data: data,
@@ -468,14 +487,16 @@ public struct DashboardShellView<SettingsContent: View>: View {
 
     private func connectionStatusPopover(scheme: ColorScheme) -> some View {
         Group {
-            if isUnauthenticated {
+            if isEffectiveLocalMode {
+                let isCloudSyncPaused = data.bundle.isSignedIn && !data.bundle.preferences.syncCloudQuotas
+                let showTealLocalBadge = isLocalOnlyMode || isCloudSyncPaused
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(effectiveLocalOnlyMode ? DashboardPalette.antigravityTeal : AuroraPalette.secondaryText(for: scheme))
+                            .fill(showTealLocalBadge ? DashboardPalette.antigravityTeal : AuroraPalette.secondaryText(for: scheme))
                             .frame(width: 7.5, height: 7.5)
                         Text(GQuotaL10n.string(
-                            effectiveLocalOnlyMode ? .dashboardStatusLocalMode : .settingsNotSignedInTitle,
+                            showTealLocalBadge ? .dashboardStatusLocalMode : .settingsNotSignedInTitle,
                             language: lang
                         ))
                             .font(.system(size: 12.5, weight: .semibold, design: .rounded))
@@ -483,7 +504,9 @@ public struct DashboardShellView<SettingsContent: View>: View {
                     }
 
                     Text(GQuotaL10n.string(
-                        effectiveLocalOnlyMode ? .dashboardLocalStatusPopoverBody : .settingsLocalModeSignInPrompt,
+                        isCloudSyncPaused
+                            ? .settingsCloudSyncPausedNote
+                            : (isLocalOnlyMode ? .dashboardLocalStatusPopoverBody : .settingsLocalModeSignInPrompt),
                         language: lang
                     ))
                         .font(.system(size: 11.5))
@@ -492,10 +515,20 @@ public struct DashboardShellView<SettingsContent: View>: View {
 
                     Button {
                         showingConnectionPopover = false
-                        onOpenSignIn()
+                        if isCloudSyncPaused {
+                            if SettingsContent.self != EmptyView.self {
+                                selection = .settings
+                            } else {
+                                onOpenSettings()
+                            }
+                        } else {
+                            onOpenSignIn()
+                        }
                     } label: {
                         Text(GQuotaL10n.string(
-                            effectiveLocalOnlyMode ? .popoverSignInForCloud : .uiSignInWithGoogle,
+                            isCloudSyncPaused
+                                ? .popoverResumeCloudInSettings
+                                : (isLocalOnlyMode ? .popoverSignInForCloud : .uiSignInWithGoogle),
                             language: lang
                         ))
                             .font(.system(size: 11.5, weight: .semibold, design: .rounded))
@@ -512,56 +545,87 @@ public struct DashboardShellView<SettingsContent: View>: View {
                 .padding(12)
                 .frame(width: 248)
             } else {
+                let anyUnhealthy = !data.bundle.gemini.dataSource.isHealthy || !data.bundle.antigravity.dataSource.isHealthy
                 VStack(alignment: .leading, spacing: 10) {
-                    connectionRow(name: PoolKind.gemini.displayName, snapshot: data.bundle.gemini)
+                    connectionRow(name: PoolKind.gemini.displayName, snapshot: data.bundle.gemini, scheme: scheme)
                     Divider()
-                    connectionRow(name: PoolKind.antigravity.displayName, snapshot: data.bundle.antigravity)
+                    connectionRow(name: PoolKind.antigravity.displayName, snapshot: data.bundle.antigravity, scheme: scheme)
+                    if anyUnhealthy, let onRefreshQuota {
+                        Divider()
+                        Button {
+                            showingConnectionPopover = false
+                            onRefreshQuota()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(GQuotaL10n.string(.uiRetry, language: lang))
+                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(AuroraPalette.trackFill(for: scheme))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(data.isRefreshingQuota)
+                    }
                 }
                 .padding(12)
-                .frame(width: 240)
+                .frame(width: 256)
             }
         }
     }
 
-    private func connectionRow(name: String, snapshot: QuotaSnapshot) -> some View {
-        HStack {
+    private func connectionRow(name: String, snapshot: QuotaSnapshot, scheme: ColorScheme) -> some View {
+        HStack(spacing: 8) {
             PoolLogoBadge(pool: snapshot.service, size: 13)
-            Text(name)
-                .font(.system(size: 12.5, weight: .semibold))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                if snapshot.dataSource == .stale {
+                    Text(GQuotaL10n.format(
+                        .uiLastSyncedFormat,
+                        language: lang,
+                        QuotaErrorFormatter.formatSyncTimestamp(snapshot.syncedAt, relativeTo: data.referenceDate)
+                    ))
+                    .font(.system(size: 10, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
+                }
+            }
             Spacer()
             StatusDotPill(source: snapshot.dataSource, compact: false)
         }
     }
 
     private func overallConnectionTint(scheme: ColorScheme) -> Color {
-        if isUnauthenticated {
-            return effectiveLocalOnlyMode
+        if isEffectiveLocalMode {
+            let showTealLocalBadge = isLocalOnlyMode || (data.bundle.isSignedIn && !data.bundle.preferences.syncCloudQuotas)
+            return showTealLocalBadge
                 ? DashboardPalette.antigravityTeal
                 : AuroraPalette.secondaryText(for: scheme)
         }
         if data.bundle.gemini.dataSource.isHealthy || data.bundle.antigravity.dataSource.isHealthy {
             return AuroraPalette.statusTint(for: .accountSession)
         }
-        if data.bundle.gemini.dataSource == .stale || data.bundle.antigravity.dataSource == .stale {
-            return AuroraPalette.statusTint(for: .stale)
-        }
-        return AuroraPalette.statusTint(for: .authRequired)
+        return AuroraPalette.statusTint(for: .stale)
     }
 
     private var overallConnectionLabel: String {
-        if isUnauthenticated {
+        if isEffectiveLocalMode {
+            let showTealLocalBadge = isLocalOnlyMode || (data.bundle.isSignedIn && !data.bundle.preferences.syncCloudQuotas)
             return GQuotaL10n.string(
-                effectiveLocalOnlyMode ? .dashboardStatusLocalMode : .settingsNotSignedInTitle,
+                showTealLocalBadge ? .dashboardStatusLocalMode : .settingsNotSignedInTitle,
                 language: lang
             )
         }
         if data.bundle.gemini.dataSource.isHealthy || data.bundle.antigravity.dataSource.isHealthy {
             return GQuotaL10n.string(.dashboardStatusConnected, language: lang)
         }
-        if data.bundle.isSignedIn {
-            return GQuotaL10n.string(.dashboardStatusDisconnected, language: lang)
-        }
-        return GQuotaL10n.string(.uiSignInNeeded, language: lang)
+        return GQuotaL10n.string(.dashboardStatusSignedInOffline, language: lang)
     }
 
 }

@@ -329,3 +329,17 @@
 "settings.local_diagnostics_description" = "匯出本機診斷資訊，不含帳號或敏感憑證。";
 "popover.local_rescan_help" = "重新掃描本機用量記錄";
 "menu.about_gquota" = "關於 GQuota";
+"dashboard.status.signed_in_offline" = "已登入 · 離線";
+"popover.status.offline" = "離線";
+"ui.offline_last_synced_format" = "離線 · 上次同步 %@";
+"ui.last_synced_format" = "上次同步 %@";
+"ui.retry" = "重試";
+"ui.offline_banner_title" = "暫時無法取得雲端額度";
+"ui.offline_banner_default_body" = "目前無法連線至雲端服務，您的帳號仍維持登入狀態，請於連線恢復後重試。";
+"error.network_connection_lost" = "網路連線中斷，請確認連線後重試。";
+"error.network_timed_out" = "連線逾時，請稍後重試。";
+"error.network_unreachable" = "無法連線至雲端服務，請確認網路後重試。";
+"popover.subtitle.using_cached_data" = "使用快取資料";
+"popover.local_summary.resume_cloud_settings" = "前往設定開啟雲端同步";
+"settings.sync_cloud_quotas" = "同步雲端額度";
+"settings.cloud_sync_paused_note" = "已暫停雲端同步，僅顯示本機用量（保留登入狀態）。";

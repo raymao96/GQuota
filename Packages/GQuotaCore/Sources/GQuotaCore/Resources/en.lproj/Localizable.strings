@@ -329,3 +329,17 @@
 "settings.local_diagnostics_description" = "Export redacted local diagnostics without account info or credentials.";
 "popover.local_rescan_help" = "Rescan local usage archives";
 "menu.about_gquota" = "About GQuota";
+"dashboard.status.signed_in_offline" = "Signed In · Offline";
+"popover.status.offline" = "Offline";
+"ui.offline_last_synced_format" = "Offline · Last synced %@";
+"ui.last_synced_format" = "Last synced %@";
+"ui.retry" = "Retry";
+"ui.offline_banner_title" = "Cloud Quotas Temporarily Unavailable";
+"ui.offline_banner_default_body" = "Unable to reach Gemini or Antigravity right now. Your account stays signed in—retry once the connection returns.";
+"error.network_connection_lost" = "Network connection lost. Check your internet connection and retry.";
+"error.network_timed_out" = "Connection timed out. Please retry in a moment.";
+"error.network_unreachable" = "Unable to reach cloud service. Check your connection and retry.";
+"popover.subtitle.using_cached_data" = "Using cached data";
+"popover.local_summary.resume_cloud_settings" = "Enable cloud sync in Settings";
+"settings.sync_cloud_quotas" = "Sync Cloud Quotas";
+"settings.cloud_sync_paused_note" = "Cloud sync paused — showing local usage only while keeping your session signed in.";

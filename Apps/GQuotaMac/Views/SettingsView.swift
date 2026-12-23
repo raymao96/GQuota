@@ -67,7 +67,7 @@ struct DashboardSettingsView: View {
     }
 
     private var isLocalMode: Bool {
-        !viewModel.bundle.isSignedIn
+        !viewModel.bundle.isSignedIn || !viewModel.bundle.preferences.syncCloudQuotas
     }
 
     var body: some View {
@@ -305,7 +305,7 @@ struct DashboardSettingsView: View {
         SettingsBentoCard(
             title: GQuotaL10n.string(.settingsSectionGoogleAccount, language: lang)
         ) {
-            SettingsRow(showDivider: !isLocalMode) {
+            SettingsRow(showDivider: viewModel.bundle.isSignedIn) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(viewModel.bundle.isSignedIn
@@ -333,6 +333,30 @@ struct DashboardSettingsView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .fixedSize()
+                    }
+                }
+            }
+
+            if viewModel.bundle.isSignedIn {
+                SettingsRow(showDivider: !isLocalMode) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 12) {
+                            Text(GQuotaL10n.string(.settingsSyncCloudQuotas, language: lang))
+                                .font(.system(size: 13))
+                            Spacer(minLength: 12)
+                            Toggle("", isOn: Binding(
+                                get: { viewModel.bundle.preferences.syncCloudQuotas },
+                                set: { viewModel.setSyncCloudQuotas($0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
+                        if !viewModel.bundle.preferences.syncCloudQuotas {
+                            Text(GQuotaL10n.string(.settingsCloudSyncPausedNote, language: lang))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -543,7 +567,7 @@ struct SettingsView: View {
     }
 
     private var isLocalMode: Bool {
-        !viewModel.bundle.isSignedIn
+        !viewModel.bundle.isSignedIn || !viewModel.bundle.preferences.syncCloudQuotas
     }
 
     var body: some View {
@@ -805,7 +829,7 @@ struct SettingsView: View {
             SettingsSectionCard(
                 title: GQuotaL10n.string(.settingsSectionGoogleAccount, language: lang)
             ) {
-                SettingsRow(showDivider: !isLocalMode) {
+                SettingsRow(showDivider: viewModel.bundle.isSignedIn) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(viewModel.bundle.isSignedIn
@@ -837,6 +861,30 @@ struct SettingsView: View {
                     }
                 }
 
+                if viewModel.bundle.isSignedIn {
+                    SettingsRow(showDivider: !isLocalMode) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 12) {
+                                Text(GQuotaL10n.string(.settingsSyncCloudQuotas, language: lang))
+                                    .font(.system(size: 13))
+                                Spacer(minLength: 12)
+                                Toggle("", isOn: Binding(
+                                    get: { viewModel.bundle.preferences.syncCloudQuotas },
+                                    set: { viewModel.setSyncCloudQuotas($0) }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                            }
+                            if !viewModel.bundle.preferences.syncCloudQuotas {
+                                Text(GQuotaL10n.string(.settingsCloudSyncPausedNote, language: lang))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+
                 if !isLocalMode {
                     SettingsRow {
                         SettingsPoolStatusRow(
@@ -860,7 +908,7 @@ struct SettingsView: View {
                 }
             }
 
-            if viewModel.bundle.isSignedIn {
+            if !isLocalMode {
                 SettingsSectionCard(title: GQuotaL10n.string(.settingsSectionSubscription, language: lang)) {
                     SubscriptionPlanSettingsRows(viewModel: viewModel, language: lang)
                 }
@@ -1182,13 +1230,14 @@ private struct SettingsPoolStatusRow: View {
     }
 
     var body: some View {
+        let friendlyError = QuotaErrorFormatter.friendlyMessage(from: errorDetail, language: lang)
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                Text(errorDetail?.isEmpty == false ? errorDetail! : endpointHint)
+                Text(friendlyError ?? endpointHint)
                     .font(.caption)
-                    .foregroundStyle(errorDetail?.isEmpty == false ? .red : .secondary)
+                    .foregroundStyle(friendlyError != nil ? (snapshot.dataSource == .stale ? .orange : .red) : .secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
