@@ -56,11 +56,11 @@ public struct DashboardOverviewView: View {
     }
 
     private var isSubscriptionAvailable: Bool {
-        data.bundle.isSignedIn
+        data.bundle.isSignedIn && data.bundle.preferences.syncCloudQuotas
     }
 
     private var isLocalMode: Bool {
-        !data.bundle.isSignedIn
+        !data.bundle.isSignedIn || !data.bundle.preferences.syncCloudQuotas
     }
 
     private var isShowingSignInBanner: Bool {
@@ -103,6 +103,11 @@ public struct DashboardOverviewView: View {
         }
         .onChange(of: data.bundle.isSignedIn) { _, signedIn in
             if !signedIn {
+                trendChartMode = .dailyBurn
+            }
+        }
+        .onChange(of: data.bundle.preferences.syncCloudQuotas) { _, enabled in
+            if !enabled {
                 trendChartMode = .dailyBurn
             }
         }
@@ -488,11 +493,14 @@ public struct DashboardOverviewView: View {
                 }
                 .padding(.vertical, 3)
             } else if snapshot.dataSource == .parseError {
+                let rawError = snapshot.service == .gemini ? data.bundle.geminiErrorDetail : data.bundle.antigravityErrorDetail
+                let displayError = QuotaErrorFormatter.friendlyMessage(from: rawError, language: lang)
+                    ?? GQuotaL10n.string(.uiQuotaUnavailableShort, language: lang)
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(AuroraPalette.statusTint(for: .parseError))
-                    Text(GQuotaL10n.string(.uiQuotaUnavailableShort, language: lang))
+                    Text(displayError)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
                         .lineLimit(1)

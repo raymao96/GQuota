@@ -49,6 +49,40 @@ public struct MenuBarPopoverContentView: View {
     @Environment(\.gquotaLanguage) private var explicitLanguage
     @Environment(\.locale) private var environmentLocale
 
+    public enum PopoverDisplayMode: Equatable, Sendable {
+        case localSummary
+        case signedInOfflineEmpty
+        case quotaCards
+    }
+
+    public static func displayMode(
+        for bundle: QuotaSnapshotBundle,
+        isRefreshingGemini: Bool = false,
+        isRefreshingAntigravity: Bool = false
+    ) -> PopoverDisplayMode {
+        if !bundle.preferences.syncCloudQuotas {
+            return .localSummary
+        }
+        let isFullyUnauthenticated = !bundle.isSignedIn
+            && !bundle.isGeminiSignedIn
+            && !bundle.isAntigravitySignedIn
+            && bundle.gemini.dataSource == .authRequired
+            && bundle.antigravity.dataSource == .authRequired
+        if isFullyUnauthenticated {
+            return .localSummary
+        }
+        let isInitialUpdating = bundle.isSignedIn
+            && ((isRefreshingGemini && bundle.gemini.dataSource == .authRequired)
+                || (isRefreshingAntigravity && bundle.antigravity.dataSource == .authRequired))
+        if bundle.isSignedIn
+            && !isInitialUpdating
+            && !bundle.gemini.hasUsableQuota
+            && !bundle.antigravity.hasUsableQuota {
+            return .signedInOfflineEmpty
+        }
+        return .quotaCards
+    }
+
     private var lang: AppLanguage {
         GQuotaL10n.resolveViewLanguage(explicitLanguage: explicitLanguage, environmentLocale: environmentLocale)
     }
@@ -95,12 +129,12 @@ public struct MenuBarPopoverContentView: View {
 
     public var body: some View {
         let scheme = AuroraPalette.resolvedScheme(preference: bundle.preferences.theme, system: systemScheme)
-        let isFullyUnauthenticated = !bundle.isSignedIn
-            && !bundle.isGeminiSignedIn
-            && !bundle.isAntigravitySignedIn
-            && bundle.gemini.dataSource == .authRequired
-            && bundle.antigravity.dataSource == .authRequired
-        let isEffectiveLocalMode = isFullyUnauthenticated && isLocalOnlyMode
+        let displayMode = Self.displayMode(
+            for: bundle,
+            isRefreshingGemini: isRefreshingGemini,
+            isRefreshingAntigravity: isRefreshingAntigravity
+        )
+        let isEffectiveLocalMode = (displayMode == .localSummary)
         let ringRatio = PaceCalculator.sparkRingRatio(
             snapshots: bundle.allSnapshots,
             focus: bundle.preferences.menuBarFocus,
@@ -130,8 +164,8 @@ public struct MenuBarPopoverContentView: View {
                             .foregroundStyle(AuroraPalette.primaryText(for: scheme))
                         headerStatusPill(scheme: scheme)
                     }
-                    if let label = bundle.accountDisplayLabel, !label.isEmpty {
-                        Text(label)
+                    if let subtitle = Self.headerSubtitle(for: bundle, displayMode: displayMode, language: lang), !subtitle.isEmpty {
+                        Text(subtitle)
                             .font(.system(size: 10, weight: .regular))
                             .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
                     }
@@ -203,7 +237,7 @@ public struct MenuBarPopoverContentView: View {
             }
 
             // Only show auth action strip when partially unauthenticated (sign-out lives in Settings)
-            if !isFullyUnauthenticated {
+            if !isEffectiveLocalMode {
                 let anySignedIn = bundle.isSignedIn || bundle.isGeminiSignedIn || bundle.isAntigravitySignedIn
                 if !anySignedIn {
                     accountAuthChip(
@@ -218,39 +252,46 @@ public struct MenuBarPopoverContentView: View {
             }
 
             if let statusMessage, !statusMessage.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 11))
-                    Text(statusMessage)
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(2)
-                    Spacer()
-                    if needsDirectoryAuth, let onAuthorizeDirectory {
-                        Button(GQuotaL10n.string(.popoverAuthorize, language: lang), action: onAuthorizeDirectory)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .buttonStyle(.plain)
-                            .foregroundStyle(AuroraPalette.accentColor(for: .antigravity))
+                let bothStale = bundle.gemini.dataSource == .stale && bundle.antigravity.dataSource == .stale
+                let suppressForOfflineCard = displayMode == .signedInOfflineEmpty && !needsDirectoryAuth
+                let suppressForStaleNetworkCards = displayMode == .quotaCards && bothStale && !needsDirectoryAuth && QuotaErrorFormatter.isNetworkError(statusMessage)
+                if !suppressForOfflineCard && !suppressForStaleNetworkCards {
+                    let displayStatus = QuotaErrorFormatter.friendlyMessage(from: statusMessage, language: lang) ?? statusMessage
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 11))
+                        Text(displayStatus)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(2)
+                        Spacer()
+                        if needsDirectoryAuth, let onAuthorizeDirectory {
+                            Button(GQuotaL10n.string(.popoverAuthorize, language: lang), action: onAuthorizeDirectory)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .buttonStyle(.plain)
+                                .foregroundStyle(AuroraPalette.accentColor(for: .antigravity))
+                        }
                     }
+                    .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(AuroraPalette.cardFill(for: scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .stroke(AuroraPalette.cardBorder(for: scheme), lineWidth: 1)
+                            )
+                    )
                 }
-                .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(AuroraPalette.cardFill(for: scheme))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(AuroraPalette.cardBorder(for: scheme), lineWidth: 1)
-                        )
-                )
             }
 
             // Main Content Area
-            if isFullyUnauthenticated && isLocalOnlyMode {
+            switch displayMode {
+            case .localSummary:
                 localOnlySummaryCard(scheme: scheme)
-            } else if isFullyUnauthenticated {
-                unauthenticatedCard(scheme: scheme)
-            } else {
+            case .signedInOfflineEmpty:
+                signedInOfflineCard(scheme: scheme)
+            case .quotaCards:
                 switch bundle.preferences.style {
                 case .bars:
                     VStack(spacing: 8) {
@@ -311,38 +352,59 @@ public struct MenuBarPopoverContentView: View {
         .environment(\.colorScheme, scheme)
     }
 
+    public static func headerSubtitle(
+        for bundle: QuotaSnapshotBundle,
+        displayMode: PopoverDisplayMode,
+        language: AppLanguage
+    ) -> String? {
+        if displayMode == .localSummary {
+            return nil
+        }
+        if displayMode == .quotaCards, bundle.allSnapshots.contains(where: { $0.dataSource == .stale }) {
+            return GQuotaL10n.string(.popoverSubtitleUsingCachedData, language: language)
+        }
+        return bundle.accountDisplayLabel
+    }
+
     @ViewBuilder
     private func headerStatusPill(scheme: ColorScheme) -> some View {
+        let displayMode = Self.displayMode(
+            for: bundle,
+            isRefreshingGemini: isRefreshingGemini,
+            isRefreshingAntigravity: isRefreshingAntigravity
+        )
         let isInitialUpdating = bundle.isSignedIn
             && ((isRefreshingGemini && bundle.gemini.dataSource == .authRequired)
                 || (isRefreshingAntigravity && bundle.antigravity.dataSource == .authRequired))
-        let isFullyUnauthenticated = !bundle.isSignedIn
-            && !bundle.isGeminiSignedIn
-            && !bundle.isAntigravitySignedIn
-            && bundle.gemini.dataSource == .authRequired
-            && bundle.antigravity.dataSource == .authRequired
         let hasExpired = bundle.allSnapshots.contains { $0.dataSource == .authRequired }
-        let hasStale = bundle.allSnapshots.contains { $0.dataSource == .stale }
         let hasParseErr = bundle.allSnapshots.contains { $0.dataSource == .parseError }
+        let hasNetworkErr = QuotaErrorFormatter.isNetworkError(bundle.geminiErrorDetail)
+            || QuotaErrorFormatter.isNetworkError(bundle.antigravityErrorDetail)
 
         let badge: (String, Color)? = {
             if isInitialUpdating {
                 return (GQuotaL10n.string(.popoverStatusUpdating, language: lang), AuroraPalette.accentColor(for: .gemini))
             }
-            if isFullyUnauthenticated && isLocalOnlyMode {
-                return (GQuotaL10n.string(.popoverStatusLocalOnly, language: lang), DashboardPalette.antigravityTeal)
+            if displayMode == .localSummary {
+                if isLocalOnlyMode || (bundle.isSignedIn && !bundle.preferences.syncCloudQuotas) {
+                    return (GQuotaL10n.string(.popoverStatusLocalOnly, language: lang), DashboardPalette.antigravityTeal)
+                }
+                return (GQuotaL10n.string(.settingsNotSignedInTitle, language: lang), AuroraPalette.secondaryText(for: scheme))
             }
             if !bundle.isSignedIn && hasExpired {
                 return (GQuotaL10n.string(.popoverStatusSignInNeeded, language: lang), AuroraPalette.statusTint(for: .authRequired))
+            }
+            if displayMode == .signedInOfflineEmpty {
+                if hasNetworkErr {
+                    return (GQuotaL10n.string(.popoverStatusOffline, language: lang), AuroraPalette.statusTint(for: .stale))
+                }
+                return (SnapshotDataSource.parseError.badgeText(for: lang), AuroraPalette.statusTint(for: .parseError))
             }
             if hasExpired {
                 return (GQuotaL10n.string(.popoverStatusSessionExpired, language: lang), AuroraPalette.statusTint(for: .authRequired))
             }
             if hasParseErr {
                 return (SnapshotDataSource.parseError.badgeText(for: lang), AuroraPalette.statusTint(for: .parseError))
-            }
-            if hasStale {
-                return (SnapshotDataSource.stale.badgeText(for: lang), AuroraPalette.statusTint(for: .stale))
             }
             return nil
         }()
@@ -467,6 +529,125 @@ public struct MenuBarPopoverContentView: View {
         )
     }
 
+    private func signedInOfflineCard(scheme: ColorScheme) -> some View {
+        let combinedError = QuotaErrorFormatter.combinedFriendlyError(
+            geminiDetail: bundle.geminiErrorDetail,
+            antigravityDetail: bundle.antigravityErrorDetail,
+            language: lang
+        )
+        let isNetwork = QuotaErrorFormatter.isNetworkError(bundle.geminiErrorDetail)
+            || QuotaErrorFormatter.isNetworkError(bundle.antigravityErrorDetail)
+        let summary = localSummary ?? LocalUsagePopoverSummary(
+            todayTokens: bundle.antigravity.localTokens.todayTokens,
+            weekTokens: bundle.antigravity.localTokens.weekTokens,
+            thirtyDayCostUSD: 0,
+            cacheHitRate: 0
+        )
+        let hasLocalTokens = summary.todayTokens > 0 || summary.weekTokens > 0
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(AuroraPalette.statusTint(for: .stale).opacity(scheme == .dark ? 0.18 : 0.12))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: isNetwork ? "wifi.slash" : "exclamationmark.icloud")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(AuroraPalette.statusTint(for: .stale))
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(GQuotaL10n.string(.uiOfflineBannerTitle, language: lang))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AuroraPalette.primaryText(for: scheme))
+                    Text(combinedError ?? GQuotaL10n.string(.uiOfflineBannerDefaultBody, language: lang))
+                        .font(.system(size: 11))
+                        .foregroundStyle(AuroraPalette.secondaryText(for: scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Button(action: onRefresh) {
+                HStack(spacing: 5) {
+                    if isRefreshing {
+                        PureLoadingSpinner(size: 11, tint: AuroraPalette.primaryText(for: scheme))
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    Text(cooldownRemaining > 0 && !isRefreshing
+                        ? GQuotaL10n.format(.timeSecondsShortFormat, language: lang, Int(ceil(cooldownRemaining)))
+                        : GQuotaL10n.string(.uiRetry, language: lang))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(
+                    (!isRefreshing && cooldownRemaining > 0)
+                        ? AuroraPalette.secondaryText(for: scheme)
+                        : AuroraPalette.primaryText(for: scheme)
+                )
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(AuroraPalette.trackFill(for: scheme))
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(isRefreshing || cooldownRemaining > 0)
+
+            if bundle.preferences.showLocalTokens && hasLocalTokens {
+                Divider()
+                    .overlay(AuroraPalette.dividerColor(for: scheme).opacity(0.65))
+
+                HStack(spacing: 8) {
+                    localMetricTile(
+                        label: GQuotaL10n.string(.popoverLocalToday, language: lang),
+                        value: TokenFormatter.formatCompactCount(summary.todayTokens),
+                        scheme: scheme
+                    )
+                    localMetricTile(
+                        label: GQuotaL10n.string(.popoverLocalWeek, language: lang),
+                        value: TokenFormatter.formatCompactCount(summary.weekTokens),
+                        scheme: scheme
+                    )
+                }
+            }
+
+            if let onOpenDashboard {
+                Button(action: onOpenDashboard) {
+                    Text(GQuotaL10n.string(.popoverOpenFullDashboard, language: lang))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(AuroraPalette.primaryText(for: scheme).opacity(0.76))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(AuroraPalette.cardFill(for: scheme).opacity(scheme == .dark ? 0.45 : 0.72))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    scheme == .dark ? Color.white.opacity(0.15) : Color.black.opacity(0.12),
+                                    lineWidth: 1
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AuroraPalette.cardFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(AuroraPalette.cardBorder(for: scheme), lineWidth: 1)
+                )
+        )
+    }
+
     private func localOnlySummaryCard(scheme: ColorScheme) -> some View {
         let summary = localSummary ?? LocalUsagePopoverSummary(
             todayTokens: bundle.antigravity.localTokens.todayTokens,
@@ -568,8 +749,11 @@ public struct MenuBarPopoverContentView: View {
                 }
             }
 
-            Button(action: onSignIn) {
-                Text(GQuotaL10n.string(.popoverSignInForCloud, language: lang))
+            Button(action: (bundle.isSignedIn && !bundle.preferences.syncCloudQuotas) ? onOpenSettings : onSignIn) {
+                Text(GQuotaL10n.string(
+                    (bundle.isSignedIn && !bundle.preferences.syncCloudQuotas) ? .popoverResumeCloudInSettings : .popoverSignInForCloud,
+                    language: lang
+                ))
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(AuroraPalette.primaryText(for: scheme).opacity(0.76))
                     .frame(maxWidth: .infinity)
@@ -688,14 +872,13 @@ public struct MenuBarPopoverContentView: View {
                 }
                 Spacer(minLength: 6)
             } else if snapshot.dataSource == .parseError {
+                let friendlyError = QuotaErrorFormatter.friendlyMessage(from: errorDetail, language: lang)
                 Spacer(minLength: 4)
                 VStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 19))
                         .foregroundStyle(AuroraPalette.statusTint(for: .parseError))
-                    Text(errorDetail?.isEmpty == false
-                        ? errorDetail!
-                        : GQuotaL10n.string(.uiQuotaUnavailableShort, language: lang))
+                    Text(friendlyError ?? GQuotaL10n.string(.uiQuotaUnavailableShort, language: lang))
                         .font(.system(size: 10, weight: .medium))
                         .multilineTextAlignment(.center)
                         .lineLimit(3)

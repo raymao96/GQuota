@@ -731,6 +731,8 @@ public enum AntigravityConnectRPCParser {
             ?? section.range(of: "5-hour limit remaining", options: [.caseInsensitive])
             ?? section.range(of: "5 hour limit remaining", options: [.caseInsensitive])
             ?? section.range(of: "five hour limit", options: [.caseInsensitive])
+            ?? section.range(of: "5-hour limit", options: [.caseInsensitive])
+            ?? section.range(of: "5 hour limit", options: [.caseInsensitive])
 
         var weeklySlice: String?
         var fiveHourSlice: String?

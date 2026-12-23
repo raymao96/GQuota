@@ -1403,6 +1403,155 @@ final class GQuotaMacAppTests: XCTestCase {
         XCTAssertFalse(diag.contains("private-r10@example.com"))
     }
 
+    func testAntigravityWebAdapterPrioritizesUsageTabAndParsesNewUsageDOMAndProPlan() async throws {
+        XCTAssertTrue(AntigravityWebAdapterV1.webPageURL.absoluteString.contains("settingsScreen=Usage"))
+        XCTAssertTrue(AntigravityWebAdapterV1.settingsFallbackURL.absoluteString.contains("settingsScreen=Usage"))
+
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+        let fixedNow = ISO8601DateFormatter().date(from: "2026-12-10T12:00:00Z")!
+
+        // Page starts on Models (Orchestrator settings) with both "Models" and "Usage" buttons in sidebar.
+        // Clicking "Models" must NOT happen; clicking "Usage" renders the new Usage page with Plan + dual-pool quota.
+        let splitSettingsServer = try LocalWebStubServer(
+            htmlBody: """
+            <!doctype html>
+            <html>
+              <head><title>Antigravity Settings</title></head>
+              <body>
+                <div role="dialog">
+                  <aside>
+                    <button id="models-tab" type="button" onclick="window.__clickedModels = true; document.getElementById('panel').innerHTML = '<h2>Models</h2><p>Orchestrator Model</p><p>Executor Model</p>';">Models</button>
+                    <button id="usage-tab" type="button" onclick="window.__clickedUsage = true; document.getElementById('panel').innerHTML = '<h1>Usage</h1><p>Manage your plan, model quota, and credits.</p><section><h2>Plan</h2><p>Your plan: Google AI Pro</p></section><section><h2>Gemini Models</h2><p>Weekly limit remaining</p><p>Refreshes in 2 days, 13 hours.</p><span>62%</span><p>Five hour limit remaining</p><span>100%</span></section><section><h2>Claude and GPT models</h2><p>Weekly limit remaining</p><p>Refreshes in 5 days, 15 hours.</p><span>52%</span><p>Five hour limit remaining</p><span>100%</span></section>';">Usage</button>
+                  </aside>
+                  <main id="panel">
+                    <h2>Models</h2>
+                    <p>Orchestrator Model</p>
+                    <p>Executor Model</p>
+                  </main>
+                </div>
+              </body>
+            </html>
+            """,
+            apiPathSubstring: "unusedEndpoint",
+            apiResponseBody: "{}"
+        )
+        addTeardownBlock { splitSettingsServer.stop() }
+        let port = try await splitSettingsServer.start()
+
+        let adapter = AntigravityWebAdapterV1(
+            sessionStore: sessionStore,
+            postFinishGraceSeconds: 3.0,
+            homeWaitBeforeSettingsNavSeconds: 0.1,
+            settingsNavWaitSeconds: 1.5,
+            allowLoopbackSettingsNavigationForTesting: true
+        )
+        let outcome = await adapter.fetchSnapshot(
+            url: URL(string: "http://127.0.0.1:\(port)/remote?settingsOpen=true&settingsScreen=Usage")!,
+            previous: .unauthenticated(service: .antigravity, now: fixedNow),
+            localTokens: LocalTokens(todayTokens: 1_200, weekTokens: 9_600),
+            deviceName: "TestMac",
+            now: fixedNow
+        )
+
+        XCTAssertEqual(splitSettingsServer.settingsPageRequestCount, 0)
+        XCTAssertFalse(outcome.requiresAuth)
+        XCTAssertFalse(outcome.hitRateLimit)
+        XCTAssertEqual(outcome.snapshot.dataSource, .accountSession)
+        XCTAssertEqual(outcome.snapshot.fiveHour.remainingRatio, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(outcome.snapshot.weekly.remainingRatio, 0.62, accuracy: 1e-9)
+        XCTAssertEqual(outcome.snapshot.weekly.resetAt.timeIntervalSince(fixedNow), 2 * 86_400 + 13 * 3_600, accuracy: 1.0)
+        XCTAssertEqual(outcome.detectedPlan, .googleAIPro)
+
+        let secondary = try XCTUnwrap(outcome.snapshot.secondaryPool)
+        XCTAssertEqual(secondary.displayName, "Claude / GPT")
+        XCTAssertEqual(secondary.fiveHour.remainingRatio, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(secondary.weekly.remainingRatio, 0.52, accuracy: 1e-9)
+        XCTAssertEqual(secondary.weekly.resetAt.timeIntervalSince(fixedNow), 5 * 86_400 + 15 * 3_600, accuracy: 1.0)
+
+        let summary = try XCTUnwrap(adapter.lastInterceptSummary)
+        XCTAssertTrue(summary.contains("mTab=usage"), "Expected mTab=usage in summary: \(summary)")
+        XCTAssertTrue(summary.contains("cached_tab=usage"), "Expected cached_tab=usage in summary: \(summary)")
+
+        // Verify rule-driven settingsNavigationScript traverses candidate tabs (models) before falling back to settings
+        let navCheckWebView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let navWaiter = NavigationWaiter()
+        navCheckWebView.navigationDelegate = navWaiter
+        let navLoaded = XCTestExpectation(description: "Loaded Settings+Models nav fixture")
+        navWaiter.onFinish = { navLoaded.fulfill() }
+        navCheckWebView.loadHTMLString(
+            """
+            <html><body>
+              <nav>
+                <button type="button">Models</button>
+                <button type="button">Settings</button>
+              </nav>
+            </body></html>
+            """,
+            baseURL: URL(string: "https://antigravity.google.com/remote")
+        )
+        await fulfillment(of: [navLoaded], timeout: 5.0)
+
+        let navResult = try await navCheckWebView.evaluateJavaScript(AntigravityWebAdapterV1.settingsNavigationScript) as? [String: Any]
+        XCTAssertEqual(navResult?["action"] as? String, "clicked")
+        XCTAssertEqual(navResult?["matchedKeyword"] as? String, "models")
+        let diag = try XCTUnwrap(navResult?["diag"] as? String)
+        XCTAssertTrue(diag.contains("mTab=models"), "Expected mTab=models in diag: \(diag)")
+        XCTAssertTrue(diag.contains("sBtn=button"), "Expected sBtn=button in diag: \(diag)")
+    }
+
+    func testQuotaAppViewModelUpdatesConnectRPCSummaryOnProbeFailure() async throws {
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+
+        let previousBookmark = UserDefaults.standard.data(forKey: LocalTokenParser.bookmarkDefaultsKey)
+        addTeardownBlock {
+            if let previousBookmark {
+                UserDefaults.standard.set(previousBookmark, forKey: LocalTokenParser.bookmarkDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LocalTokenParser.bookmarkDefaultsKey)
+            }
+        }
+        let tokenParser = LocalTokenParser()
+        try tokenParser.saveAuthorizedDirectoryBookmark(for: tempDir)
+
+        let fixedNow = ISO8601DateFormatter().date(from: "2026-12-10T12:00:00Z")!
+        let failingWebOutcome = AntigravityWebAdapterV1.FetchOutcome(
+            snapshot: .parseError(service: .antigravity, now: fixedNow, device: "TestMac"),
+            redactedDiagnostic: nil,
+            errorDetail: "No Antigravity quota response intercepted",
+            hitRateLimit: false,
+            requiresAuth: false
+        )
+
+        let cases: [(AntigravityConnectRPCOutcome, String)] = [
+            (.notRunning, "not_running"),
+            (.permissionDenied, "permission_denied"),
+            (.parseError(reason: "no_quota", redactedStructure: nil), "parse_error(no_quota)")
+        ]
+
+        for (index, entry) in cases.enumerated() {
+            let vm = QuotaAppViewModel(
+                sessionStore: sessionStore,
+                snapshotStore: store,
+                geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome(now: fixedNow)),
+                antigravityAdapter: StubAntigravityFetcher(outcome: failingWebOutcome),
+                connectRPCClient: StubConnectRPCFetcher(outcome: entry.0),
+                localTokenParser: tokenParser,
+                startSideEffects: false
+            )
+            await vm.performRefresh(isManual: true, bypassCooldown: true, now: fixedNow.addingTimeInterval(Double(index) * 60))
+            let report = vm.buildRedactedDiagnosticReport()
+            XCTAssertTrue(
+                report.contains("Antigravity Connect-RPC: \(entry.1)"),
+                "Expected Connect-RPC summary \(entry.1) in report:\n\(report)"
+            )
+            XCTAssertFalse(report.contains("<not probed>"))
+        }
+    }
+
     func testAntigravityWebAdapterParsesModelsAndUsageDOMIntoDualPoolSnapshot() async throws {
         let tempDir = try makeTempDir()
         let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
@@ -2826,6 +2975,273 @@ final class GQuotaMacAppTests: XCTestCase {
             requiresAuth: false,
             detectedPlan: detectedPlan
         )
+    }
+
+    func testSignedInOfflineErrorPreservesCachedQuotaAndNormalizesErrorDetail() async throws {
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+
+        let t0 = ISO8601DateFormatter().date(from: "2026-12-23T08:00:00Z")!
+        let t1 = t0.addingTimeInterval(600)
+
+        let geminiStub = StubGeminiFetcher(outcome: makeHealthyGeminiOutcome(now: t0))
+        let agyStub = StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome(now: t0))
+
+        let vm = QuotaAppViewModel(
+            sessionStore: sessionStore,
+            snapshotStore: store,
+            geminiAdapter: geminiStub,
+            antigravityAdapter: agyStub,
+            startSideEffects: false
+        )
+
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: t0)
+        XCTAssertTrue(vm.bundle.isSignedIn)
+        XCTAssertEqual(vm.bundle.gemini.dataSource, .accountSession)
+        XCTAssertEqual(vm.bundle.antigravity.dataSource, .accountSession)
+        XCTAssertEqual(vm.bundle.gemini.fiveHour.remainingRatio, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(vm.bundle.antigravity.fiveHour.remainingRatio, 0.45, accuracy: 1e-9)
+
+        // Simulate transient -1005 network disconnect on both pools
+        geminiStub.outcome = GeminiWebAdapterV1.FetchOutcome(
+            snapshot: .parseError(service: .gemini, now: t1, device: "TestMac"),
+            redactedDiagnostic: nil,
+            errorDetail: "WebKit NSURLErrorDomain (-1005)",
+            hitRateLimit: false,
+            requiresAuth: false
+        )
+        agyStub.outcome = AntigravityWebAdapterV1.FetchOutcome(
+            snapshot: .parseError(service: .antigravity, now: t1, device: "TestMac"),
+            redactedDiagnostic: nil,
+            errorDetail: "WebKit NSURLErrorDomain (-1005)",
+            hitRateLimit: false,
+            requiresAuth: false
+        )
+
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: t1)
+
+        XCTAssertTrue(vm.bundle.isSignedIn)
+        XCTAssertTrue(vm.bundle.isGeminiSignedIn)
+        XCTAssertTrue(vm.bundle.isAntigravitySignedIn)
+        XCTAssertFalse(vm.isLocalOnlyMode)
+
+        // Cached quota percentages & original sync timestamp must be preserved as .stale
+        XCTAssertEqual(vm.bundle.gemini.dataSource, .stale)
+        XCTAssertEqual(vm.bundle.antigravity.dataSource, .stale)
+        XCTAssertEqual(vm.bundle.gemini.fiveHour.remainingRatio, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(vm.bundle.antigravity.fiveHour.remainingRatio, 0.45, accuracy: 1e-9)
+        XCTAssertEqual(vm.bundle.gemini.syncedAt, t0)
+        XCTAssertEqual(vm.bundle.antigravity.syncedAt, t0)
+
+        // Raw WebKit NSURLErrorDomain string must never surface in UI error fields
+        XCTAssertEqual(vm.bundle.geminiErrorDetail, GQuotaL10n.string(.errorNetworkConnectionLost))
+        XCTAssertEqual(vm.bundle.antigravityErrorDetail, GQuotaL10n.string(.errorNetworkConnectionLost))
+        XCTAssertEqual(vm.statusMessage, GQuotaL10n.string(.errorNetworkConnectionLost))
+        XCTAssertFalse(vm.statusMessage?.contains("NSURLErrorDomain") ?? true)
+    }
+
+    func testSignedInOfflineWithoutCacheKeepsSignedInAndNormalizesErrorDetail() async throws {
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+
+        let now = ISO8601DateFormatter().date(from: "2026-12-23T08:15:00Z")!
+        let geminiStub = StubGeminiFetcher(
+            outcome: GeminiWebAdapterV1.FetchOutcome(
+                snapshot: .parseError(service: .gemini, now: now, device: "TestMac"),
+                redactedDiagnostic: nil,
+                errorDetail: "WebKit NSURLErrorDomain (-1005)",
+                hitRateLimit: false,
+                requiresAuth: false
+            )
+        )
+        let agyStub = StubAntigravityFetcher(
+            outcome: AntigravityWebAdapterV1.FetchOutcome(
+                snapshot: .parseError(service: .antigravity, now: now, device: "TestMac"),
+                redactedDiagnostic: nil,
+                errorDetail: "WebKit NSURLErrorDomain (-1005)",
+                hitRateLimit: false,
+                requiresAuth: false
+            )
+        )
+
+        let vm = QuotaAppViewModel(
+            sessionStore: sessionStore,
+            snapshotStore: store,
+            geminiAdapter: geminiStub,
+            antigravityAdapter: agyStub,
+            startSideEffects: false
+        )
+
+        await vm.performRefresh(isManual: true, bypassCooldown: true, now: now)
+
+        XCTAssertTrue(vm.bundle.isSignedIn)
+        XCTAssertFalse(vm.isLocalOnlyMode)
+        XCTAssertEqual(vm.bundle.gemini.dataSource, .parseError)
+        XCTAssertEqual(vm.bundle.antigravity.dataSource, .parseError)
+        XCTAssertFalse(vm.bundle.gemini.hasUsableQuota)
+        XCTAssertFalse(vm.bundle.antigravity.hasUsableQuota)
+        XCTAssertEqual(vm.bundle.geminiErrorDetail, GQuotaL10n.string(.errorNetworkConnectionLost))
+        XCTAssertEqual(vm.bundle.antigravityErrorDetail, GQuotaL10n.string(.errorNetworkConnectionLost))
+        XCTAssertFalse(vm.statusMessage?.contains("NSURLErrorDomain") ?? true)
+    }
+
+    func testAntigravityWebAdapterAutoTraversesMovedQuotaTabAndCachesSuccessfulTab() async throws {
+        let suiteName = "com.gquota.tests.agy.adaptive.\(UUID().uuidString)"
+        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gquota-agy-adaptive-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            testDefaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let rulesService = WebAdapterRulesService(
+            cacheFileURL: tempDir.appendingPathComponent("rules_cache.json"),
+            userDefaults: testDefaults,
+            remoteURLProvider: { nil }
+        )
+
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        await setDummyGoogleCookie(on: sessionStore)
+        let fixedNow = ISO8601DateFormatter().date(from: "2026-12-23T02:00:00Z")!
+
+        // Simulate Google moving quota panel out of "Usage" into "Billing", while keeping PII in sidebar
+        let html = """
+        <!doctype html>
+        <html>
+          <head><title>Antigravity Workspace</title></head>
+          <body>
+            <nav>
+              <button type="button" onclick="window.__clicks = (window.__clicks || []).concat(['usage']); document.getElementById('panel').innerHTML = '<p>Empty renamed usage page</p>';">Usage</button>
+              <button type="button" onclick="window.__clicks = (window.__clicks || []).concat(['billing']); document.getElementById('panel').innerHTML = '<section><h2>Models &amp; Usage</h2><div><h3>Gemini Models</h3><p>Weekly limit remaining</p><p>Refreshes in 2 days, 13 hours.</p><span>64%</span><p>Five hour limit remaining</p><span>92%</span></div><div><h3>Claude and GPT models</h3><p>Weekly limit remaining</p><p>Refreshes in 5 days, 15 hours.</p><span>51%</span><p>Five hour limit remaining</p><span>88%</span></div></section>';">Billing</button>
+              <a href="/proj">TopSecretClientProject</a>
+              <span>private.user@corp.example</span>
+            </nav>
+            <div id="panel"><p>Welcome home</p></div>
+            <div class="chat-history"><p>confidential prompt text</p></div>
+          </body>
+        </html>
+        """
+        let stubServer = try LocalWebStubServer(
+            htmlBody: html,
+            apiPathSubstring: "unusedEndpoint",
+            apiResponseBody: "{}"
+        )
+        addTeardownBlock { stubServer.stop() }
+        let port = try await stubServer.start()
+        let testURL = URL(string: "http://127.0.0.1:\(port)/")!
+
+        let adapter = AntigravityWebAdapterV1(
+            sessionStore: sessionStore,
+            rulesService: rulesService,
+            postFinishGraceSeconds: 6.0,
+            homeWaitBeforeSettingsNavSeconds: 0.1,
+            settingsNavWaitSeconds: 2.0,
+            allowLoopbackSettingsNavigationForTesting: true
+        )
+
+        // First run: traverses Usage (empty) -> Billing (hits Models & Usage DOM), parses both pools, caches "billing"
+        let firstOutcome = await adapter.fetchSnapshot(
+            url: testURL,
+            previous: .unauthenticated(service: .antigravity, now: fixedNow),
+            localTokens: .zero,
+            deviceName: "TestMac",
+            now: fixedNow
+        )
+        XCTAssertEqual(firstOutcome.snapshot.dataSource, .accountSession)
+        XCTAssertEqual(firstOutcome.snapshot.weekly.remainingRatio, 0.64, accuracy: 1e-6)
+        XCTAssertEqual(firstOutcome.snapshot.fiveHour.remainingRatio, 0.92, accuracy: 1e-6)
+        XCTAssertEqual(firstOutcome.snapshot.secondaryPool?.weekly.remainingRatio ?? -1, 0.51, accuracy: 1e-6)
+        XCTAssertEqual(firstOutcome.snapshot.secondaryPool?.fiveHour.remainingRatio ?? -1, 0.88, accuracy: 1e-6)
+        XCTAssertEqual(rulesService.cachedRoute(for: .antigravity)?.tabKeyword, "billing")
+
+        let firstSummary = try XCTUnwrap(adapter.lastInterceptSummary)
+        XCTAssertTrue(firstSummary.contains("rules_version=\(rulesService.status.version)"))
+        XCTAssertTrue(firstSummary.contains("cached_tab=billing"))
+        XCTAssertFalse(firstSummary.contains("private.user@corp.example"))
+        XCTAssertFalse(firstSummary.contains("TopSecretClientProject"))
+        XCTAssertFalse(firstSummary.contains("confidential prompt text"))
+        XCTAssertFalse((firstOutcome.redactedDiagnostic ?? "").contains("private.user@corp.example"))
+
+        // Second run: cached tab "billing" is prioritized directly on the very first click
+        let secondOutcome = await adapter.fetchSnapshot(
+            url: testURL,
+            previous: firstOutcome.snapshot,
+            localTokens: .zero,
+            deviceName: "TestMac",
+            now: fixedNow
+        )
+        XCTAssertEqual(secondOutcome.snapshot.dataSource, .accountSession)
+        XCTAssertEqual(secondOutcome.snapshot.weekly.remainingRatio, 0.64, accuracy: 1e-6)
+        let secondSummary = try XCTUnwrap(adapter.lastInterceptSummary)
+        XCTAssertTrue(secondSummary.contains("cached_tab=billing"))
+        XCTAssertTrue(
+            secondSummary.contains("mTab=billing") && secondSummary.contains("visited=0"),
+            "Second run should select cached 'billing' tab directly on the first visit: \(secondSummary)"
+        )
+    }
+
+    func testGeminiWebAdapterIncludesRulesVersionAndUsesCustomRuleAnchor() async throws {
+        let suiteName = "com.gquota.tests.gemini.rules.\(UUID().uuidString)"
+        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gquota-gemini-rules-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            testDefaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let rulesService = WebAdapterRulesService(
+            cacheFileURL: tempDir.appendingPathComponent("rules_cache.json"),
+            userDefaults: testDefaults,
+            remoteURLProvider: { nil }
+        )
+        let customRulesJSON = """
+        {
+          "schemaVersion": 1,
+          "updatedAt": "2026-12-28",
+          "gemini": {
+            "candidateURLs": ["https://gemini.google.com/usage"],
+            "navigationTabKeywords": ["usage"],
+            "settingsButtonKeywords": ["settings"],
+            "domAnchors": ["custom_gemini_anchor"],
+            "rpcKeywords": ["customGeminiUsageRPC"]
+          },
+          "antigravity": {
+            "candidateURLs": ["https://antigravity.google.com/remote"],
+            "navigationTabKeywords": ["usage", "billing"],
+            "settingsButtonKeywords": ["settings"],
+            "domAnchors": ["models & usage"],
+            "rpcKeywords": ["quota"]
+          }
+        }
+        """
+        try rulesService.applyRulesData(Data(customRulesJSON.utf8))
+
+        let sessionStore = GoogleSessionStore(websiteDataStore: .nonPersistent())
+        let adapter = GeminiWebAdapterV1(
+            sessionStore: sessionStore,
+            rulesService: rulesService,
+            postFinishGraceSeconds: 0.2
+        )
+        let outcome = await adapter.fetchSnapshot(
+            previous: .unauthenticated(service: .gemini),
+            localTokens: .zero,
+            deviceName: "TestMac"
+        )
+        XCTAssertTrue(outcome.requiresAuth)
+        XCTAssertTrue(adapter.lastGraphQLInterceptSummary?.contains("rules_version=v1-2026-12-28") == true)
+
+        let generatedHook = GeminiWebAdapterV1.makeNetworkHookScript(rule: rulesService.currentRules.gemini)
+        XCTAssertTrue(generatedHook.contains("customGeminiUsageRPC"))
+        let generatedExtraction = GeminiWebAdapterV1.makeUsageExtractionScript(rule: rulesService.currentRules.gemini)
+        XCTAssertTrue(generatedExtraction.contains("custom_gemini_anchor"))
     }
 }
 

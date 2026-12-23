@@ -212,6 +212,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
     public var theme: ThemePreference
     public var displayMode: QuotaDisplayMode
     public var showLocalTokens: Bool
+    public var syncCloudQuotas: Bool
     public var menuBarFocus: MenuBarPoolFocus
     public var showMenuBarPercentage: Bool
     public var notifyOnUnexpectedReset: Bool
@@ -227,6 +228,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
         theme: ThemePreference = .system,
         displayMode: QuotaDisplayMode = .remaining,
         showLocalTokens: Bool = true,
+        syncCloudQuotas: Bool = true,
         menuBarFocus: MenuBarPoolFocus = .geminiFiveHour,
         showMenuBarPercentage: Bool = false,
         notifyOnUnexpectedReset: Bool = true,
@@ -241,6 +243,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
         self.theme = theme
         self.displayMode = displayMode
         self.showLocalTokens = showLocalTokens
+        self.syncCloudQuotas = syncCloudQuotas
         self.menuBarFocus = menuBarFocus
         self.showMenuBarPercentage = showMenuBarPercentage
         self.notifyOnUnexpectedReset = notifyOnUnexpectedReset
@@ -257,6 +260,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
         case theme
         case displayMode
         case showLocalTokens
+        case syncCloudQuotas
         case menuBarFocus
         case showMenuBarPercentage
         case notifyOnUnexpectedReset
@@ -274,6 +278,7 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
         self.theme = try container.decodeIfPresent(ThemePreference.self, forKey: .theme) ?? .system
         self.displayMode = try container.decodeIfPresent(QuotaDisplayMode.self, forKey: .displayMode) ?? .remaining
         self.showLocalTokens = try container.decodeIfPresent(Bool.self, forKey: .showLocalTokens) ?? true
+        self.syncCloudQuotas = try container.decodeIfPresent(Bool.self, forKey: .syncCloudQuotas) ?? true
         if let rawFocus = try container.decodeIfPresent(String.self, forKey: .menuBarFocus) {
             self.menuBarFocus = MenuBarPoolFocus.fromLegacyOrCurrentRawValue(rawFocus)
         } else {

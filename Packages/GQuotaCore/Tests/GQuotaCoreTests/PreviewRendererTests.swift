@@ -400,6 +400,96 @@ final class PreviewRendererTests: XCTestCase {
             .environment(\.gquotaLanguage, .zhHant),
             to: previewsDir.appendingPathComponent("dashboard_unauth_local_dir_light_zh_hant.png")
         )
+
+        // Scenario A: Unauthenticated defaults to Local Mode Overview (no Quotas & Resets entry)
+        let unauthLocalBundle = QuotaSnapshotBundle(
+            gemini: .unauthenticated(service: .gemini, now: now, device: "MacBook-Pro"),
+            antigravity: .unauthenticated(service: .antigravity, now: now, device: "MacBook-Pro")
+                .withLocalTokens(LocalTokens(todayTokens: 286_000, weekTokens: 3_100_000)),
+            preferences: WidgetPreferences(style: .bars, theme: .light, displayMode: .remaining, showLocalTokens: true),
+            isSignedIn: false,
+            updatedAt: now
+        )
+        let dashUnauthDefault = makeDashboardSampleData(now: now, theme: .light, language: .zhHant, overrideBundle: unauthLocalBundle)
+        try renderPNG(
+            DashboardPreviewFrame(data: dashUnauthDefault, selection: .overview) {
+                DashboardOverviewView(data: dashUnauthDefault)
+            }
+            .environment(\.gquotaLanguage, .zhHant),
+            to: previewsDir.appendingPathComponent("dashboard_unauth_local_default_light_zh_hant.png")
+        )
+
+        // Scenario B1: Signed in + offline (-1005) with cached .stale quotas
+        let cachedSyncDate = now.addingTimeInterval(-35 * 60)
+        let offlineCachedBundle = QuotaSnapshotBundle(
+            gemini: dashLightZhHant.bundle.gemini.withDataSource(.stale),
+            antigravity: dashLightZhHant.bundle.antigravity.withDataSource(.stale),
+            preferences: dashLightZhHant.bundle.preferences,
+            isSignedIn: true,
+            isGeminiSignedIn: true,
+            isAntigravitySignedIn: true,
+            geminiErrorDetail: "WebKit NSURLErrorDomain (-1005)",
+            antigravityErrorDetail: "WebKit NSURLErrorDomain (-1005)",
+            accountDisplayLabel: GQuotaL10n.string(.accountLocalSessionLabel, language: .zhHant),
+            updatedAt: cachedSyncDate
+        )
+        let dashOfflineCached = makeDashboardSampleData(now: now, theme: .light, language: .zhHant, overrideBundle: offlineCachedBundle)
+        try renderPNG(
+            DashboardPreviewFrame(data: dashOfflineCached, selection: .quotasResets) {
+                DashboardQuotasResetsView(data: dashOfflineCached, onRetry: {})
+            }
+            .environment(\.gquotaLanguage, .zhHant),
+            to: previewsDir.appendingPathComponent("dashboard_quotas_offline_cached_light_zh_hant.png")
+        )
+        try renderPNG(
+            MenuBarPopoverContentView(
+                bundle: offlineCachedBundle,
+                statusMessage: QuotaErrorFormatter.friendlyMessage(from: "WebKit NSURLErrorDomain (-1005)", language: .zhHant),
+                referenceDate: now,
+                localSummary: LocalUsagePopoverSummary(todayTokens: 286_000, weekTokens: 3_100_000, thirtyDayCostUSD: 29.98, cacheHitRate: 0.82),
+                onOpenDashboard: {}
+            )
+            .environment(\.gquotaLanguage, .zhHant),
+            to: previewsDir.appendingPathComponent("menubar_popover_offline_cached_light_zh_hant.png")
+        )
+
+        // Scenario B2: Signed in + offline (-1005) with NO cached quotas
+        let offlineEmptyBundle = QuotaSnapshotBundle(
+            gemini: .parseError(service: .gemini, now: now, device: "MacBook-Pro"),
+            antigravity: .parseError(
+                service: .antigravity,
+                localTokens: LocalTokens(todayTokens: 286_000, weekTokens: 3_100_000),
+                now: now,
+                device: "MacBook-Pro"
+            ),
+            preferences: WidgetPreferences(style: .bars, theme: .light, displayMode: .remaining, showLocalTokens: true),
+            isSignedIn: true,
+            isGeminiSignedIn: true,
+            isAntigravitySignedIn: true,
+            geminiErrorDetail: "WebKit NSURLErrorDomain (-1005)",
+            antigravityErrorDetail: "WebKit NSURLErrorDomain (-1005)",
+            accountDisplayLabel: GQuotaL10n.string(.accountLocalSessionLabel, language: .zhHant),
+            updatedAt: now
+        )
+        let dashOfflineEmpty = makeDashboardSampleData(now: now, theme: .light, language: .zhHant, overrideBundle: offlineEmptyBundle)
+        try renderPNG(
+            DashboardPreviewFrame(data: dashOfflineEmpty, selection: .quotasResets) {
+                DashboardQuotasResetsView(data: dashOfflineEmpty, onRetry: {})
+            }
+            .environment(\.gquotaLanguage, .zhHant),
+            to: previewsDir.appendingPathComponent("dashboard_quotas_offline_empty_light_zh_hant.png")
+        )
+        try renderPNG(
+            MenuBarPopoverContentView(
+                bundle: offlineEmptyBundle,
+                statusMessage: QuotaErrorFormatter.friendlyMessage(from: "WebKit NSURLErrorDomain (-1005)", language: .zhHant),
+                referenceDate: now,
+                localSummary: LocalUsagePopoverSummary(todayTokens: 286_000, weekTokens: 3_100_000, thirtyDayCostUSD: 29.98, cacheHitRate: 0.82),
+                onOpenDashboard: {}
+            )
+            .environment(\.gquotaLanguage, .zhHant),
+            to: previewsDir.appendingPathComponent("menubar_popover_offline_empty_light_zh_hant.png")
+        )
     }
 
     @MainActor
@@ -642,7 +732,8 @@ final class PreviewRendererTests: XCTestCase {
         now: Date,
         theme: ThemePreference,
         language: AppLanguage,
-        authorizedLocal: Bool = true
+        authorizedLocal: Bool = true,
+        overrideBundle: QuotaSnapshotBundle? = nil
     ) -> DashboardPresentationData {
         let gemini = QuotaSnapshot(
             service: .gemini,
@@ -669,7 +760,7 @@ final class PreviewRendererTests: XCTestCase {
             syncedAt: now,
             sourceDevice: "MacBook-Pro"
         )
-        let bundle = QuotaSnapshotBundle(
+        let bundle = overrideBundle ?? QuotaSnapshotBundle(
             gemini: gemini,
             antigravity: agy,
             preferences: WidgetPreferences(style: .rings, theme: theme, displayMode: .remaining, showLocalTokens: true),
@@ -913,16 +1004,26 @@ private struct DashboardPreviewFrame<Content: View>: View {
 
     var body: some View {
         let scheme: ColorScheme = data.bundle.preferences.theme == .dark ? .dark : .light
+        let isLocalMode = !data.bundle.isSignedIn
+        let overviewItems: [DashboardNavItem] = isLocalMode ? [.overview] : DashboardNavItem.overviewGroup
+        let isHealthy = data.bundle.gemini.dataSource.isHealthy || data.bundle.antigravity.dataSource.isHealthy
+        let statusTint: Color = isLocalMode
+            ? AuroraPalette.secondaryText(for: scheme)
+            : (isHealthy ? AuroraPalette.statusTint(for: .accountSession) : AuroraPalette.statusTint(for: .stale))
+        let statusLabel: String = isLocalMode
+            ? GQuotaL10n.string(.settingsNotSignedInTitle, language: lang)
+            : (isHealthy ? GQuotaL10n.string(.dashboardStatusConnected, language: lang) : GQuotaL10n.string(.dashboardStatusSignedInOffline, language: lang))
+
         HStack(alignment: .top, spacing: 0) {
             // Frosted Sidebar
             VStack(alignment: .leading, spacing: 14) {
-                sidebarGroup(title: GQuotaL10n.string(.dashboardGroupOverview, language: lang), items: DashboardNavItem.overviewGroup, scheme: scheme)
+                sidebarGroup(title: GQuotaL10n.string(.dashboardGroupOverview, language: lang), items: overviewItems, scheme: scheme)
                 sidebarGroup(title: GQuotaL10n.string(.dashboardGroupAnalysis, language: lang), items: DashboardNavItem.analysisGroup, scheme: scheme)
                 Spacer()
                 Divider().overlay(AuroraPalette.dividerColor(for: scheme))
                 HStack(spacing: 8) {
-                    Circle().fill(AuroraPalette.statusTint(for: .accountSession)).frame(width: 7, height: 7)
-                    Text(GQuotaL10n.string(.dashboardStatusConnected, language: lang))
+                    Circle().fill(statusTint).frame(width: 7, height: 7)
+                    Text(statusLabel)
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                     Spacer()
                     Image(systemName: "gearshape")

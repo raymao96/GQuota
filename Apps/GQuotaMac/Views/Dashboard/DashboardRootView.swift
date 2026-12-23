@@ -50,6 +50,7 @@ struct DashboardRootView: View {
             selectedSource: sourceBinding,
             isLocalOnlyMode: viewModel.isLocalOnlyMode,
             onRescan: { viewModel.rescanLocalArchive(force: true) },
+            onRefreshQuota: { viewModel.requestManualRefresh() },
             onExportJSON: { exportJSON() },
             onExportCSV: { exportCSV() },
             onExportScreenshot: { exportScreenshot() },

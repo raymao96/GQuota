@@ -100,7 +100,8 @@ public enum PaceCalculator {
     /// Formats the Menu Bar Spark Ring integer percentage (e.g. `"78%"`) when enabled and valid;
     /// returns `nil` if `showMenuBarPercentage` is false or no valid snapshot exists for `menuBarFocus`.
     public static func menuBarPercentageText(bundle: QuotaSnapshotBundle) -> String? {
-        guard bundle.preferences.showMenuBarPercentage,
+        guard bundle.preferences.syncCloudQuotas,
+              bundle.preferences.showMenuBarPercentage,
               let ratio = sparkRingRatioIfAvailable(
                 snapshots: bundle.allSnapshots,
                 focus: bundle.preferences.menuBarFocus,

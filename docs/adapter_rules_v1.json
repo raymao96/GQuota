@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-23",
+  "gemini": {
+    "candidateURLs": [
+      "https://gemini.google.com/usage",
+      "https://gemini.google.com/settings/usage",
+      "https://gemini.google.com/app"
+    ],
+    "navigationTabKeywords": [
+      "usage",
+      "quota",
+      "billing",
+      "limits",
+      "用量",
+      "使用量",
+      "配額",
+      "額度"
+    ],
+    "settingsButtonKeywords": [
+      "settings",
+      "設定",
+      "设置"
+    ],
+    "domAnchors": [
+      "five hour",
+      "weekly limit",
+      "usage limits",
+      "getusageinfo",
+      "gxu_five_hourly",
+      "gxu_weekly"
+    ],
+    "rpcKeywords": [
+      "GEMINI_WEB_GRAPHQL/executeQuery",
+      "getUsageInfo",
+      "GXU_FIVE_HOURLY",
+      "GXU_WEEKLY",
+      "includeUsageLimits",
+      "UsagePageQuery"
+    ]
+  },
+  "antigravity": {
+    "candidateURLs": [
+      "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage",
+      "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models",
+      "https://antigravity.google.com/remote"
+    ],
+    "navigationTabKeywords": [
+      "usage",
+      "models & usage",
+      "quota",
+      "billing",
+      "用量",
+      "使用量",
+      "配額",
+      "models",
+      "模型"
+    ],
+    "settingsButtonKeywords": [
+      "settings",
+      "設定",
+      "设置"
+    ],
+    "domAnchors": [
+      "models & usage",
+      "manage your plan, model quota",
+      "gemini models",
+      "weekly limit remaining",
+      "five hour limit remaining"
+    ],
+    "rpcKeywords": [
+      "retrieveuserquotasummary",
+      "retrieveuserquota",
+      "fetchavailablemodels",
+      "listavailablemodels",
+      "getuserstatus",
+      "getquota",
+      "getcredits",
+      "aicredits",
+      "credits",
+      "usagelimits",
+      "modelquota",
+      "baselinequota",
+      "getusageinfo",
+      "remainingfraction",
+      "percentageused",
+      "windowrefreshesat",
+      "resettime",
+      "quota"
+    ]
+  }
+}

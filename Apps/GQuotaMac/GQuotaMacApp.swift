@@ -283,7 +283,11 @@ private struct LiveMenuBarPopoverRoot: View {
     var onOpenDashboard: () -> Void
 
     var body: some View {
-        let isLocalModeRefresh = !viewModel.bundle.isSignedIn && viewModel.isLocalOnlyMode
+        let isLocalModeRefresh = !viewModel.bundle.preferences.syncCloudQuotas
+            || (!viewModel.bundle.isSignedIn
+                && (viewModel.isLocalOnlyMode
+                    || (viewModel.bundle.gemini.dataSource == .authRequired
+                        && viewModel.bundle.antigravity.dataSource == .authRequired)))
         MenuBarPopoverContentView(
             bundle: viewModel.bundle,
             isRefreshing: isLocalModeRefresh ? viewModel.isRescanningLocalArchive : viewModel.isRefreshing,
