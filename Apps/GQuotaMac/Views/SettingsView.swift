@@ -47,6 +47,7 @@ struct DashboardSettingsView: View {
     @Environment(\.locale) private var environmentLocale
     @State private var copiedDiagnostics = false
     @State private var showingClearHistoryConfirmation = false
+    @State private var showingDisableCloudSyncConfirmation = false
 
     init(
         viewModel: QuotaAppViewModel,
@@ -79,6 +80,7 @@ struct DashboardSettingsView: View {
                         menuBarDisplayCard
                         if isLocalMode {
                             localTokenStatsCard
+                            cloudFolderSyncCard
                         } else {
                             autoRefreshCard
                         }
@@ -114,6 +116,17 @@ struct DashboardSettingsView: View {
             Button(GQuotaL10n.string(.settingsCancel, language: lang), role: .cancel) {}
         } message: {
             Text(GQuotaL10n.string(.settingsClearLocalHistoryConfirmBody, language: lang))
+        }
+        .alert(
+            GQuotaL10n.string(.settingsCloudBackupDisableConfirmTitle, language: lang),
+            isPresented: $showingDisableCloudSyncConfirmation
+        ) {
+            Button(GQuotaL10n.string(.settingsCloudBackupTurnOff, language: lang), role: .destructive) {
+                viewModel.disableCloudFolderSync()
+            }
+            Button(GQuotaL10n.string(.settingsCancel, language: lang), role: .cancel) {}
+        } message: {
+            Text(GQuotaL10n.string(.settingsCloudBackupDisableConfirmBody, language: lang))
         }
     }
 
@@ -250,7 +263,7 @@ struct DashboardSettingsView: View {
                 }
             }
 
-            SettingsRow(showDivider: false) {
+            SettingsRow {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.string(.settingsNotifyUnexpectedReset, language: lang))
                         .font(.system(size: 13))
@@ -262,6 +275,27 @@ struct DashboardSettingsView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                 }
+            }
+
+            SettingsRow(showDivider: false) {
+                CloudFolderSyncSettingsRow(
+                    viewModel: viewModel,
+                    language: lang,
+                    onRequestDisable: { showingDisableCloudSyncConfirmation = true }
+                )
+            }
+        }
+    }
+
+    private var cloudFolderSyncCard: some View {
+        SettingsBentoCard(title: GQuotaL10n.string(.settingsCloudBackupTitle, language: lang)) {
+            SettingsRow(showDivider: false) {
+                CloudFolderSyncSettingsRow(
+                    viewModel: viewModel,
+                    language: lang,
+                    showTitle: false,
+                    onRequestDisable: { showingDisableCloudSyncConfirmation = true }
+                )
             }
         }
     }
@@ -545,6 +579,7 @@ struct SettingsView: View {
     @State private var selectedTab: SettingsTab
     @State private var copiedDiagnostics = false
     @State private var showingClearHistoryConfirmation = false
+    @State private var showingDisableCloudSyncConfirmation = false
 
     init(
         viewModel: QuotaAppViewModel,
@@ -591,6 +626,17 @@ struct SettingsView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(nsColor: .windowBackgroundColor))
+        .alert(
+            GQuotaL10n.string(.settingsCloudBackupDisableConfirmTitle, language: lang),
+            isPresented: $showingDisableCloudSyncConfirmation
+        ) {
+            Button(GQuotaL10n.string(.settingsCloudBackupTurnOff, language: lang), role: .destructive) {
+                viewModel.disableCloudFolderSync()
+            }
+            Button(GQuotaL10n.string(.settingsCancel, language: lang), role: .cancel) {}
+        } message: {
+            Text(GQuotaL10n.string(.settingsCloudBackupDisableConfirmBody, language: lang))
+        }
     }
 
     private var settingsTabBar: some View {
@@ -769,7 +815,7 @@ struct SettingsView: View {
                         }
                     }
 
-                    SettingsRow(showDivider: false) {
+                    SettingsRow {
                         HStack(spacing: 12) {
                             Text(GQuotaL10n.string(.settingsNotifyUnexpectedReset, language: lang))
                                 .font(.system(size: 13))
@@ -781,6 +827,14 @@ struct SettingsView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                         }
+                    }
+
+                    SettingsRow(showDivider: false) {
+                        CloudFolderSyncSettingsRow(
+                            viewModel: viewModel,
+                            language: lang,
+                            onRequestDisable: { showingDisableCloudSyncConfirmation = true }
+                        )
                     }
                 }
             }
@@ -1001,6 +1055,19 @@ struct SettingsView: View {
                             showingClearHistoryConfirmation = true
                         }
                         .fixedSize()
+                    }
+                }
+            }
+
+            if isLocalMode {
+                SettingsSectionCard(title: GQuotaL10n.string(.settingsCloudBackupTitle, language: lang)) {
+                    SettingsRow(showDivider: false) {
+                        CloudFolderSyncSettingsRow(
+                            viewModel: viewModel,
+                            language: lang,
+                            showTitle: false,
+                            onRequestDisable: { showingDisableCloudSyncConfirmation = true }
+                        )
                     }
                 }
             }
@@ -1500,6 +1567,122 @@ private struct SubscriptionPlanSettingsRows: View {
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
                     .frame(width: 84)
+                }
+            }
+        }
+    }
+}
+
+private struct CloudFolderSyncSettingsRow: View {
+    @ObservedObject var viewModel: QuotaAppViewModel
+    let language: AppLanguage
+    var showTitle: Bool = true
+    var onRequestDisable: () -> Void
+
+    private static let timestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM/dd HH:mm"
+        return formatter
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if viewModel.isCloudFolderSyncEnabled {
+                let statusTint = viewModel.cloudSyncErrorMessage == nil
+                    ? AuroraPalette.statusTint(for: .accountSession)
+                    : DashboardPalette.costAmber
+
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if showTitle {
+                            Text(GQuotaL10n.string(.settingsCloudBackupTitle, language: language))
+                                .font(.system(size: 13, weight: .medium))
+                        }
+
+                        Group {
+                            if let error = viewModel.cloudSyncErrorMessage, !error.isEmpty {
+                                Text(GQuotaL10n.format(.settingsCloudBackupFailedFormat, language: language, error))
+                                    .foregroundStyle(DashboardPalette.costAmber)
+                            } else if let syncedAt = viewModel.cloudSyncLastSyncedAt {
+                                Text(GQuotaL10n.format(
+                                    .settingsCloudBackupSyncedFormat,
+                                    language: language,
+                                    Self.timestampFormatter.string(from: syncedAt)
+                                ))
+                                .foregroundStyle(.secondary)
+                            } else {
+                                Text(GQuotaL10n.string(.settingsCloudBackupNotSynced, language: language))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.caption)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusTint)
+                            .frame(width: 6, height: 6)
+                        Text(viewModel.cloudSyncFolderDisplayPath ?? "—")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(statusTint)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(statusTint.opacity(0.14))
+                    )
+                }
+
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button(GQuotaL10n.string(.settingsCloudBackupSyncNow, language: language)) {
+                        viewModel.syncCloudFolderNow()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(viewModel.isSyncingCloudFolder)
+                    .fixedSize()
+
+                    Button(GQuotaL10n.string(.settingsCloudBackupTurnOff, language: language), role: .destructive) {
+                        onRequestDisable()
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+                }
+            } else {
+                if showTitle {
+                    Text(GQuotaL10n.string(.settingsCloudBackupTitle, language: language))
+                        .font(.system(size: 13, weight: .medium))
+                }
+
+                Text(GQuotaL10n.string(.settingsCloudBackupDescription, language: language))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button(GQuotaL10n.string(.settingsCloudBackupProviderICloud, language: language)) {
+                        viewModel.chooseCloudSyncFolder(provider: .iCloudDrive)
+                    }
+                    .fixedSize()
+
+                    Button(GQuotaL10n.string(.settingsCloudBackupProviderGoogleDrive, language: language)) {
+                        viewModel.chooseCloudSyncFolder(provider: .googleDrive)
+                    }
+                    .fixedSize()
+
+                    Button(GQuotaL10n.string(.settingsCloudBackupProviderOther, language: language)) {
+                        viewModel.chooseCloudSyncFolder(provider: .custom)
+                    }
+                    .fixedSize()
                 }
             }
         }

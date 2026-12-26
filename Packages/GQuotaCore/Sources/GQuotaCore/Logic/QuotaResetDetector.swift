@@ -74,12 +74,19 @@ public enum QuotaResetDetector {
     public static let defaultMinimumRatioJump: Double = 0.15
     /// Grace tolerance around `expectedResetAt` (`±10 minutes`).
     public static let defaultExpectedTolerance: TimeInterval = 10 * 60
+    /// Tolerance within which `resetAt` is considered unrolled (same cycle anchor).
+    public static let anchorUnchangedTolerance: TimeInterval = 3600
+    /// Minimum remaining duration expected immediately after a genuine weekly reset (6.5 days).
+    public static let weeklyMinimumCycleInterval: TimeInterval = 6.5 * 86_400
+    /// Minimum remaining duration expected immediately after a genuine 5-hour reset (4.5 hours).
+    public static let fiveHourMinimumCycleInterval: TimeInterval = 4.5 * 3600
 
     public static func detectResets(
         previous: QuotaHistorySample?,
         current: QuotaHistorySample,
         minimumRatioJump: Double = defaultMinimumRatioJump,
-        expectedTolerance: TimeInterval = defaultExpectedTolerance
+        expectedTolerance: TimeInterval = defaultExpectedTolerance,
+        recentResetEvents: [QuotaResetEvent] = []
     ) -> [QuotaResetEvent] {
         guard let previous else { return [] }
         let elapsed = current.timestamp.timeIntervalSince(previous.timestamp)
@@ -91,6 +98,7 @@ public enum QuotaResetDetector {
             let currSource = current.dataSource(for: service)
             let switchedSource: Bool = {
                 guard let prevSource, let currSource else { return false }
+                guard prevSource != .stale, currSource != .stale else { return false }
                 return prevSource != currSource
             }()
 
@@ -105,15 +113,56 @@ public enum QuotaResetDetector {
                 }
 
                 let expectedResetAt = previous.resetAt(for: service, window: window)
+                let currentResetAt = current.resetAt(for: service, window: window)
                 let cycleDuration = window == .fiveHour ? QuotaWindow.fiveHourDuration : QuotaWindow.weeklyDuration
+                let minimumRemainingCycle = window == .fiveHour ? fiveHourMinimumCycleInterval : weeklyMinimumCycleInterval
                 let crossedFullCycleGap = elapsed >= cycleDuration
                 let hasStaleExpectedReset = expectedResetAt.map { $0 <= previous.timestamp } ?? false
 
+                // Layer 1 (highest priority): resetAt anchor did not roll (< 1h drift) and is still in the future.
+                // Unaffected by switchedSource or long sleep gaps.
+                let anchorUnchanged: Bool = {
+                    guard let prevResetAt = expectedResetAt, let currResetAt = currentResetAt else { return false }
+                    return abs(currResetAt.timeIntervalSince(prevResetAt)) < anchorUnchangedTolerance
+                        && currResetAt > current.timestamp.addingTimeInterval(expectedTolerance)
+                }()
+
+                // Layer 2: current resetAt is still in the future but remaining cycle duration is clearly shorter than a full cycle.
+                let remainingCycleTooShort: Bool = {
+                    guard let currResetAt = currentResetAt, !crossedFullCycleGap else { return false }
+                    let remaining = currResetAt.timeIntervalSince(current.timestamp)
+                    return remaining > expectedTolerance && remaining < minimumRemainingCycle
+                }()
+
+                // Layer 3: weekly historical guard — previous scheduled weekly reset was < 6.5 days ago
+                // and current.resetAt has not rolled to a new 7-day cycle.
+                let withinRecentWeeklyCycle: Bool = {
+                    guard window == .weekly else { return false }
+                    guard let lastScheduledWeekly = recentResetEvents
+                        .filter({
+                            $0.service == service
+                                && $0.window == .weekly
+                                && $0.kind == .scheduled
+                                && $0.detectedAt <= current.timestamp
+                        })
+                        .max(by: { $0.detectedAt < $1.detectedAt }) else {
+                        return false
+                    }
+                    let sinceLast = current.timestamp.timeIntervalSince(lastScheduledWeekly.detectedAt)
+                    guard sinceLast < weeklyMinimumCycleInterval else { return false }
+                    if let currResetAt = currentResetAt {
+                        return currResetAt.timeIntervalSince(current.timestamp) < weeklyMinimumCycleInterval
+                    }
+                    return true
+                }()
+
                 let kind: QuotaResetEventKind
-                if let expectedResetAt,
-                   !switchedSource,
-                   !crossedFullCycleGap,
-                   !hasStaleExpectedReset {
+                if anchorUnchanged || remainingCycleTooShort || withinRecentWeeklyCycle {
+                    kind = .unexpected
+                } else if let expectedResetAt,
+                          !switchedSource,
+                          !crossedFullCycleGap,
+                          !hasStaleExpectedReset {
                     // Within ±10 minutes of expectedResetAt OR past the expected reset timestamp -> scheduled reset.
                     // Significantly earlier than expectedResetAt - 10 minutes -> unexpected early refill.
                     if current.timestamp >= expectedResetAt.addingTimeInterval(-expectedTolerance) {
@@ -141,6 +190,79 @@ public enum QuotaResetDetector {
         return events
     }
 
+    /// Idempotently reconciles historical `.weekly` reset events that were previously misclassified
+    /// as `.scheduled` during mid-cycle refills, preserving original `id`, `detectedAt`, and ratios.
+    public static func reconcileHistoricalWeeklyEvents(
+        _ events: [QuotaResetEvent],
+        currentBundle: QuotaSnapshotBundle? = nil,
+        referenceDate: Date = Date(),
+        expectedTolerance: TimeInterval = defaultExpectedTolerance
+    ) -> [QuotaResetEvent] {
+        guard !events.isEmpty else { return events }
+
+        let chronological = events.sorted { lhs, rhs in
+            if lhs.detectedAt != rhs.detectedAt {
+                return lhs.detectedAt < rhs.detectedAt
+            }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+
+        var lastConfirmedScheduledWeekly: [PoolKind: Date] = [:]
+        var reconciled: [QuotaResetEvent] = []
+        reconciled.reserveCapacity(chronological.count)
+
+        for event in chronological {
+            guard event.window == .weekly && event.kind == .scheduled else {
+                reconciled.append(event)
+                continue
+            }
+
+            let isBeforeExpectedReset: Bool = {
+                guard let expected = event.expectedResetAt else { return false }
+                return event.detectedAt < expected.addingTimeInterval(-expectedTolerance)
+            }()
+
+            let isTooSoonAfterPreviousScheduled: Bool = {
+                guard let prev = lastConfirmedScheduledWeekly[event.service] else { return false }
+                return event.detectedAt.timeIntervalSince(prev) < weeklyMinimumCycleInterval
+            }()
+
+            let isMidCurrentCycle: Bool = {
+                guard let bundle = currentBundle else { return false }
+                let snapshot = bundle.snapshot(for: event.service)
+                guard snapshot.dataSource.isHealthy || snapshot.dataSource == .stale else { return false }
+                let cycleEnd = snapshot.weekly.resetAt
+                guard cycleEnd > referenceDate else { return false }
+                let cycleStart = cycleEnd.addingTimeInterval(-QuotaWindow.weeklyDuration)
+                return event.detectedAt > cycleStart.addingTimeInterval(anchorUnchangedTolerance)
+                    && event.detectedAt < cycleEnd.addingTimeInterval(-anchorUnchangedTolerance)
+            }()
+
+            if isBeforeExpectedReset || isTooSoonAfterPreviousScheduled || isMidCurrentCycle {
+                reconciled.append(QuotaResetEvent(
+                    id: event.id,
+                    service: event.service,
+                    window: event.window,
+                    detectedAt: event.detectedAt,
+                    previousRemainingRatio: event.previousRemainingRatio,
+                    newRemainingRatio: event.newRemainingRatio,
+                    expectedResetAt: event.expectedResetAt,
+                    kind: .unexpected
+                ))
+            } else {
+                lastConfirmedScheduledWeekly[event.service] = event.detectedAt
+                reconciled.append(event)
+            }
+        }
+
+        return reconciled.sorted { lhs, rhs in
+            if lhs.detectedAt != rhs.detectedAt {
+                return lhs.detectedAt > rhs.detectedAt
+            }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
     /// Selects the highest-priority reset event for the Overview summary footer:
     /// 1) Latest weekly reset event, 2) latest unexpected refill event, 3) latest 5H scheduled reset.
     public static func preferredSummaryEvent(from events: [QuotaResetEvent]) -> QuotaResetEvent? {
@@ -154,13 +276,14 @@ public enum QuotaResetDetector {
         return events.max(by: { $0.detectedAt < $1.detectedAt })
     }
 
-    /// Returns the latest `.weekly` reset event for the specified service, ignoring `.fiveHour` events.
+    /// Returns the latest scheduled `.weekly` reset event for the specified service,
+    /// ignoring `.fiveHour` and `.unexpected` mid-cycle refill events.
     public static func latestWeeklyResetEvent(
         for service: PoolKind,
         from events: [QuotaResetEvent]
     ) -> QuotaResetEvent? {
         events
-            .filter { $0.service == service && $0.window == .weekly }
+            .filter { $0.service == service && $0.window == .weekly && $0.kind == .scheduled }
             .max(by: { $0.detectedAt < $1.detectedAt })
     }
 

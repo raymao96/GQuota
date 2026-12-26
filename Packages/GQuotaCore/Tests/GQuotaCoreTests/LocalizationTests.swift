@@ -304,5 +304,58 @@ final class LocalizationTests: XCTestCase {
                 XCTAssertFalse(title.contains("—"), "Title must not contain '—': \(title)")
             }
         }
+        // zh-Hant must use 儲存 instead of 保存
+        for key in GQuotaLocalizationKey.allCases {
+            let text = GQuotaL10n.string(key, language: .zhHant)
+            XCTAssertFalse(text.contains("保存"), "zh-Hant must use '儲存' instead of '保存' in \(key.rawValue): \(text)")
+        }
+    }
+
+    func testCloudBackupSyncApprovedCopy() {
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupTitle, language: .zhHant), "雲端備份與同步")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupTitle, language: .zhHans), "云端备份与同步")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupTitle, language: .en), "Cloud Backup & Sync")
+
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupChooseFolder, language: .zhHant), "選擇資料夾…")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupChooseFolder, language: .zhHans), "选择文件夹…")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupChooseFolder, language: .en), "Choose Folder…")
+
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupTurnOff, language: .zhHant), "停用")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupTurnOff, language: .zhHans), "关闭")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupTurnOff, language: .en), "Turn Off")
+
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupDisableConfirmTitle, language: .zhHant), "停用雲端同步？")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupDisableConfirmTitle, language: .zhHans), "关闭云端同步？")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupDisableConfirmTitle, language: .en), "Turn Off Cloud Sync?")
+
+        XCTAssertEqual(
+            GQuotaL10n.string(.settingsCloudBackupDescription, language: .zhHant),
+            "自動同步重置與用量紀錄，跨裝置合併並防止紀錄遺失。"
+        )
+        XCTAssertEqual(
+            GQuotaL10n.string(.settingsCloudBackupDescription, language: .zhHans),
+            "自动同步重置与用量记录，跨设备合并并防止记录丢失。"
+        )
+        XCTAssertEqual(
+            GQuotaL10n.string(.settingsCloudBackupDescription, language: .en),
+            "Automatically sync and merge reset & usage history across your Macs."
+        )
+        XCTAssertFalse(
+            GQuotaL10n.string(.settingsCloudBackupDescription, language: .zhHant).contains("保存")
+        )
+
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupProviderOther, language: .zhHant), "其他…")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupProviderOther, language: .zhHans), "其他…")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupProviderOther, language: .en), "Other…")
+
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupProviderOtherFolder, language: .zhHant), "其他資料夾…")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupProviderOtherFolder, language: .zhHans), "其他文件夹…")
+        XCTAssertEqual(GQuotaL10n.string(.settingsCloudBackupProviderOtherFolder, language: .en), "Other Folder…")
+        XCTAssertFalse(
+            GQuotaL10n.string(.settingsCloudBackupPanelMessageGoogleDriveMissing, language: .zhHant).contains("保存")
+        )
+        XCTAssertFalse(
+            GQuotaL10n.string(.settingsCloudBackupPanelMessageICloudMissing, language: .zhHant).contains("保存")
+        )
     }
 }

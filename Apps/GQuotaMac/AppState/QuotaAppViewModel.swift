@@ -34,6 +34,11 @@ public final class QuotaAppViewModel: ObservableObject {
     @Published public private(set) var isRescanningLocalArchive: Bool = false
     @Published public private(set) var isLocalOnlyMode: Bool = false
     @Published public private(set) var localPopoverSummary: LocalUsagePopoverSummary = LocalUsagePopoverSummary()
+    @Published public private(set) var isCloudFolderSyncEnabled: Bool = false
+    @Published public private(set) var cloudSyncFolderDisplayPath: String?
+    @Published public private(set) var cloudSyncLastSyncedAt: Date?
+    @Published public private(set) var cloudSyncErrorMessage: String?
+    @Published public private(set) var isSyncingCloudFolder: Bool = false
     @Published public var backgroundIntervalMinutes: Double = 5 {
         didSet {
             throttleGuard.updateBackgroundInterval(backgroundIntervalMinutes * 60)
@@ -45,6 +50,7 @@ public final class QuotaAppViewModel: ObservableObject {
 
     public let sessionStore: GoogleSessionStore
     public let historyStore: UsageHistoryStore
+    public let cloudSyncManager: CloudFolderSyncManager
     private let snapshotStore: AppGroupSnapshotStore
     private let userDefaults: UserDefaults
     private let geminiAdapter: any GeminiQuotaFetching
@@ -89,6 +95,7 @@ public final class QuotaAppViewModel: ObservableObject {
         sessionStore: GoogleSessionStore,
         snapshotStore: AppGroupSnapshotStore,
         historyStore: UsageHistoryStore? = nil,
+        cloudSyncManager: CloudFolderSyncManager? = nil,
         geminiAdapter: any GeminiQuotaFetching,
         antigravityAdapter: any AntigravityQuotaFetching,
         connectRPCClient: any AntigravityConnectRPCFetching = UnavailableConnectRPCClient(),
@@ -100,6 +107,7 @@ public final class QuotaAppViewModel: ObservableObject {
         self.sessionStore = sessionStore
         self.snapshotStore = snapshotStore
         self.userDefaults = userDefaults
+        self.cloudSyncManager = cloudSyncManager ?? CloudFolderSyncManager(userDefaults: userDefaults)
         if let historyStore {
             self.historyStore = historyStore
         } else if let snapshotDir = try? snapshotStore.storageDirectoryURL() {
@@ -116,6 +124,9 @@ public final class QuotaAppViewModel: ObservableObject {
         let hasBookmark = localTokenParser.hasAuthorizedBookmark
         self.hasAuthorizedLocalDirectory = hasBookmark
         self.needsDirectoryAuth = !hasBookmark
+        self.isCloudFolderSyncEnabled = self.cloudSyncManager.isEnabled
+        self.cloudSyncFolderDisplayPath = self.cloudSyncManager.friendlyFolderPath
+        self.cloudSyncLastSyncedAt = self.cloudSyncManager.lastSyncedAt
 
         let defaultsDockIcon = userDefaults.string(forKey: Self.dockIconStyleDefaultsKey)
             .flatMap(DockIconStyle.init(rawValue:))
@@ -272,6 +283,7 @@ public final class QuotaAppViewModel: ObservableObject {
     public func syncSessionStateOnLaunch() async {
         let hasCookies = await sessionStore.hasActiveSessionCookies()
         await refreshLocalTokensOnly()
+        await syncCloudFolderIfNeeded(force: true)
 
         guard bundle.preferences.syncCloudQuotas else { return }
 
@@ -776,6 +788,7 @@ public final class QuotaAppViewModel: ObservableObject {
                 archiveDailyBuckets: scanResult.archiveDailyBuckets,
                 referenceDate: now
             )
+            await syncCloudFolderIfNeeded(force: false, referenceDate: now)
         }
         reloadDashboardAnalytics(referenceDate: now)
 
@@ -816,6 +829,7 @@ public final class QuotaAppViewModel: ObservableObject {
         let snapshot = historyStore.dashboardAnalyticsSnapshot(
             in: selectedDateRange,
             sourceFilter: selectedSourceFilter,
+            currentBundle: bundle,
             referenceDate: referenceDate
         )
         quotaHistorySamples = snapshot.quotaSamples
@@ -902,7 +916,11 @@ public final class QuotaAppViewModel: ObservableObject {
         guard hasAnyQuota else { return }
 
         let previous = historyStore.latestQuotaSample()
-        let events = QuotaResetDetector.detectResets(previous: previous, current: sample)
+        let events = QuotaResetDetector.detectResets(
+            previous: previous,
+            current: sample,
+            recentResetEvents: resetEvents
+        )
         _ = try? historyStore.recordQuotaSample(sample, resetEvents: events)
 
         if !events.isEmpty {
@@ -912,8 +930,96 @@ public final class QuotaAppViewModel: ObservableObject {
                 }
             }
             reloadDashboardAnalytics(referenceDate: now)
+            Task {
+                await syncCloudFolderIfNeeded(force: true, referenceDate: now)
+            }
         } else {
             quotaHistorySamples = historyStore.quotaSamples(in: selectedDateRange, referenceDate: now)
+        }
+    }
+
+    // MARK: - Cloud Folder Backup & Sync
+
+    public func chooseCloudSyncFolder(provider: CloudFolderSyncManager.CloudSyncProvider = .custom) {
+        NSApp.activate(ignoringOtherApps: true)
+        let target = CloudFolderSyncManager.defaultPickerDirectoryURL(
+            for: provider,
+            homeDirectoryURL: LocalTokenParser.realUserHomeDirectoryURL
+        )
+        let panel = NSOpenPanel()
+        switch provider {
+        case .iCloudDrive:
+            panel.title = GQuotaL10n.string(.settingsCloudBackupPanelTitleICloud)
+            panel.message = target.detected
+                ? GQuotaL10n.string(.settingsCloudBackupPanelMessage)
+                : GQuotaL10n.string(.settingsCloudBackupPanelMessageICloudMissing)
+        case .googleDrive:
+            panel.title = GQuotaL10n.string(.settingsCloudBackupPanelTitleGoogleDrive)
+            panel.message = target.detected
+                ? GQuotaL10n.string(.settingsCloudBackupPanelMessage)
+                : GQuotaL10n.string(.settingsCloudBackupPanelMessageGoogleDriveMissing)
+        case .custom:
+            panel.title = GQuotaL10n.string(.settingsCloudBackupPanelTitle)
+            panel.message = GQuotaL10n.string(.settingsCloudBackupPanelMessage)
+        }
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = target.url
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            try cloudSyncManager.saveFolderBookmark(for: url)
+            isCloudFolderSyncEnabled = true
+            cloudSyncFolderDisplayPath = CloudFolderSyncManager.formatFriendlyPath(for: url.path)
+            cloudSyncErrorMessage = nil
+            Task {
+                await syncCloudFolderIfNeeded(force: true)
+            }
+        } catch {
+            cloudSyncErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func disableCloudFolderSync() {
+        cloudSyncManager.disableSync()
+        isCloudFolderSyncEnabled = false
+        cloudSyncFolderDisplayPath = nil
+        cloudSyncLastSyncedAt = nil
+        cloudSyncErrorMessage = nil
+    }
+
+    public func syncCloudFolderNow() {
+        Task {
+            await syncCloudFolderIfNeeded(force: true)
+        }
+    }
+
+    public func syncCloudFolderIfNeeded(force: Bool, referenceDate: Date = Date()) async {
+        guard cloudSyncManager.shouldRunAutoSync(at: referenceDate, force: force) else { return }
+        guard !isSyncingCloudFolder else { return }
+        isSyncingCloudFolder = true
+        defer { isSyncingCloudFolder = false }
+
+        let manager = cloudSyncManager
+        let store = historyStore
+        let currentBundle = bundle
+        do {
+            let syncedAt = try await Task.detached(priority: .utility) {
+                try manager.syncNow(
+                    historyStore: store,
+                    currentBundle: currentBundle,
+                    referenceDate: referenceDate
+                )
+            }.value
+            isCloudFolderSyncEnabled = true
+            cloudSyncFolderDisplayPath = manager.friendlyFolderPath
+            cloudSyncLastSyncedAt = syncedAt
+            cloudSyncErrorMessage = nil
+            reloadDashboardAnalytics(referenceDate: referenceDate)
+        } catch {
+            cloudSyncErrorMessage = error.localizedDescription
         }
     }
 
@@ -1049,6 +1155,19 @@ public final class QuotaAppViewModel: ObservableObject {
     func applyBundleForTesting(_ newBundle: QuotaSnapshotBundle) {
         bundle = newBundle
         updateMenuBarPresentation()
+    }
+
+    /// Exposes a synchronous cloud-sync presentation helper for UI preview/unit tests.
+    func applyCloudSyncStateForTesting(
+        isEnabled: Bool,
+        folderDisplayPath: String? = nil,
+        lastSyncedAt: Date? = nil,
+        errorMessage: String? = nil
+    ) {
+        isCloudFolderSyncEnabled = isEnabled
+        cloudSyncFolderDisplayPath = folderDisplayPath
+        cloudSyncLastSyncedAt = lastSyncedAt
+        cloudSyncErrorMessage = errorMessage
     }
 
     var autoRefreshHaltedReasonForTesting: RefreshThrottleGuard.BlockReason? {
