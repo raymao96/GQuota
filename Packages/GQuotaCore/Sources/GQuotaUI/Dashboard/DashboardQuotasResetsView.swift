@@ -402,6 +402,34 @@ public struct DashboardQuotasResetsView: View {
                 .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             }
 
+            ForEach(series.unexpectedRefillEvents) { refillEvent in
+                let eventProgress = QuotaWindow.clamp(refillEvent.detectedAt.timeIntervalSince(series.cycleStart) / cycleSpan)
+                let nearNow = abs(nowProgress - eventProgress) < 0.18
+                let refillLabelAlignment: Alignment = {
+                    if eventProgress < 0.15 { return .leading }
+                    if eventProgress > 0.85 { return .trailing }
+                    if nearNow {
+                        return eventProgress <= nowProgress ? .trailing : .leading
+                    }
+                    return .center
+                }()
+
+                RuleMark(x: .value("UnexpectedRefill", refillEvent.detectedAt))
+                    .foregroundStyle(DashboardPalette.costAmber.opacity(0.65))
+                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    .annotation(
+                        position: .top,
+                        alignment: refillLabelAlignment,
+                        spacing: nearNow ? 16 : 4,
+                        overflowResolution: .init(x: .fit(to: .plot), y: .disabled)
+                    ) {
+                        Text(GQuotaL10n.string(.dashboardResetUnexpected, language: lang))
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(DashboardPalette.costAmber)
+                            .fixedSize()
+                    }
+            }
+
             RuleMark(x: .value("Now", series.referenceDate))
                 .foregroundStyle(accentColor.opacity(0.45))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))

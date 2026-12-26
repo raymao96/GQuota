@@ -2128,15 +2128,14 @@ final class GQuotaMacAppTests: XCTestCase {
         }
 
         let shouldRenderPreviews = ProcessInfo.processInfo.environment["GQUOTA_RENDER_SETTINGS_PREVIEWS"] == "1"
-        let previewDirURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("gquota-settings-previews", isDirectory: true)
+        let previewDirURL = Self.resolveSettingsPreviewsOutputDirectory()
         if shouldRenderPreviews {
             try FileManager.default.createDirectory(at: previewDirURL, withIntermediateDirectories: true)
             print("SETTINGS_PREVIEW_DIR=\(previewDirURL.path)")
         }
 
         let updater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
-        let generalHeightRange: ClosedRange<CGFloat> = updater.isSupported ? 440...790 : 340...660
+        let generalHeightRange: ClosedRange<CGFloat> = updater.isSupported ? 440...880 : 340...760
 
         let cases: [(SettingsTab, NSAppearance.Name, ClosedRange<CGFloat>, String)] = [
             (.general, .aqua, generalHeightRange, "settings_tab_general_light.png"),
@@ -2759,6 +2758,152 @@ final class GQuotaMacAppTests: XCTestCase {
             hosting.layoutSubtreeIfNeeded()
             XCTAssertGreaterThan(hosting.fittingSize.height, 200)
         }
+    }
+
+    static func resolveSettingsPreviewsOutputDirectory() -> URL {
+        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("gquota-settings-previews", isDirectory: true)
+    }
+
+    func testRenderDashboardSettingsCloudSyncPreviews() throws {
+        let shouldRender = ProcessInfo.processInfo.environment["GQUOTA_RENDER_SETTINGS_PREVIEWS"] == "1"
+        guard shouldRender else { return }
+
+        let previewsDir = Self.resolveSettingsPreviewsOutputDirectory()
+        try FileManager.default.createDirectory(at: previewsDir, withIntermediateDirectories: true)
+        print("DASHBOARD_SETTINGS_PREVIEW_DIR=\(previewsDir.path)")
+
+        let now = ISO8601DateFormatter().date(from: "2026-12-08T18:00:00Z")!
+        let updater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
+        let launchAtLogin = LaunchAtLoginController(manager: MockLaunchAtLoginManager(initialStatus: .enabled), observeAppActivation: false)
+
+        func makeViewModel(
+            isSignedIn: Bool,
+            syncCloudQuotas: Bool,
+            theme: ThemePreference,
+            cloudEnabled: Bool
+        ) throws -> QuotaAppViewModel {
+            let tempDir = try makeTempDir()
+            let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+            let vm = QuotaAppViewModel(
+                sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+                snapshotStore: store,
+                geminiAdapter: SuspendingGeminiFetcher(),
+                antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome(now: now)),
+                startSideEffects: false
+            )
+            vm.applyBundleForTesting(
+                QuotaSnapshotBundle(
+                    gemini: makeHealthyGeminiOutcome(now: now).snapshot,
+                    antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
+                    preferences: WidgetPreferences(
+                        style: .bars,
+                        theme: theme,
+                        displayMode: .remaining,
+                        showLocalTokens: true,
+                        syncCloudQuotas: syncCloudQuotas
+                    ),
+                    isSignedIn: isSignedIn,
+                    isGeminiSignedIn: isSignedIn,
+                    isAntigravitySignedIn: isSignedIn,
+                    accountDisplayLabel: isSignedIn ? GQuotaL10n.string(.accountLocalSessionLabel, language: .zhHant) : nil,
+                    updatedAt: now
+                )
+            )
+            if cloudEnabled {
+                vm.applyCloudSyncStateForTesting(
+                    isEnabled: true,
+                    folderDisplayPath: "iCloud Drive / GQuota",
+                    lastSyncedAt: now.addingTimeInterval(-12 * 60),
+                    errorMessage: nil
+                )
+            } else {
+                vm.applyCloudSyncStateForTesting(isEnabled: false)
+            }
+            return vm
+        }
+
+        func renderDashboardSettings(
+            vm: QuotaAppViewModel,
+            appearanceName: NSAppearance.Name,
+            colorScheme: ColorScheme,
+            filename: String
+        ) throws {
+            let width: CGFloat = 960
+            let rootView = DashboardSettingsView(
+                viewModel: vm,
+                updater: updater,
+                launchAtLogin: launchAtLogin,
+                onOpenSignIn: {},
+                onSignOut: {}
+            )
+            .frame(width: width)
+            .background(AuroraPalette.containerBackground(for: colorScheme))
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.gquotaLanguage, .zhHant)
+            .environment(\.dashboardScrollEnabled, false)
+
+            let hosting = NSHostingView(rootView: rootView)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 1200)
+            hosting.layoutSubtreeIfNeeded()
+            let minHeight: CGFloat = (vm.bundle.isSignedIn && vm.bundle.preferences.syncCloudQuotas) ? 850 : 640
+            let fitHeight = max(minHeight, ceil(hosting.fittingSize.height))
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: fitHeight)
+
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: width, height: fitHeight),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearanceName)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds),
+                  let pngData = { () -> Data? in
+                      hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                      return rep.representation(using: .png, properties: [:])
+                  }() else {
+                window.contentView = nil
+                window.close()
+                XCTFail("Failed to render \(filename)")
+                return
+            }
+
+            let outURL = previewsDir.appendingPathComponent(filename)
+            try pngData.write(to: outURL, options: .atomic)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: outURL.path))
+            window.contentView = nil
+            window.close()
+        }
+
+        try renderDashboardSettings(
+            vm: makeViewModel(isSignedIn: true, syncCloudQuotas: true, theme: .light, cloudEnabled: false),
+            appearanceName: .aqua,
+            colorScheme: .light,
+            filename: "dashboard_settings_cloud_sync_off_light_zh_hant.png"
+        )
+        try renderDashboardSettings(
+            vm: makeViewModel(isSignedIn: true, syncCloudQuotas: true, theme: .light, cloudEnabled: true),
+            appearanceName: .aqua,
+            colorScheme: .light,
+            filename: "dashboard_settings_cloud_sync_on_light_zh_hant.png"
+        )
+        try renderDashboardSettings(
+            vm: makeViewModel(isSignedIn: true, syncCloudQuotas: true, theme: .dark, cloudEnabled: true),
+            appearanceName: .darkAqua,
+            colorScheme: .dark,
+            filename: "dashboard_settings_cloud_sync_on_dark_zh_hant.png"
+        )
+        try renderDashboardSettings(
+            vm: makeViewModel(isSignedIn: false, syncCloudQuotas: false, theme: .light, cloudEnabled: false),
+            appearanceName: .aqua,
+            colorScheme: .light,
+            filename: "dashboard_settings_local_mode_cloud_sync_light_zh_hant.png"
+        )
     }
 
     func testLaunchAtLoginControllerSyncsStatusTogglesAndHandlesErrors() throws {

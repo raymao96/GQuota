@@ -358,6 +358,14 @@ final class PreviewRendererTests: XCTestCase {
             .environment(\.gquotaLanguage, .zhHant),
             to: previewsDir.appendingPathComponent("dashboard_quotas_resets_light_zh_hant.png")
         )
+        let dashUnexpectedRefillZhHant = makeUnexpectedWeeklyRefillDashboardSampleData(now: now, theme: .light, language: .zhHant)
+        try renderPNG(
+            DashboardPreviewFrame(data: dashUnexpectedRefillZhHant, selection: .quotasResets) {
+                DashboardQuotasResetsView(data: dashUnexpectedRefillZhHant)
+            }
+            .environment(\.gquotaLanguage, .zhHant),
+            to: previewsDir.appendingPathComponent("dashboard_quotas_resets_unexpected_refill_light_zh_hant.png")
+        )
         try renderPNG(
             DashboardPreviewFrame(data: dashLightZhHant, selection: .sessions) {
                 DashboardSessionsView(data: dashLightZhHant)
@@ -984,6 +992,109 @@ final class PreviewRendererTests: XCTestCase {
             quotaSamples: quotaSamples,
             resetEvents: resetEvents,
             isRescanning: false,
+            referenceDate: now
+        )
+    }
+
+    private func makeUnexpectedWeeklyRefillDashboardSampleData(
+        now: Date,
+        theme: ThemePreference,
+        language: AppLanguage
+    ) -> DashboardPresentationData {
+        let base = makeDashboardSampleData(now: now, theme: theme, language: language)
+        let iso = ISO8601DateFormatter()
+        let scheduledResetAt = iso.date(from: "2026-12-05T02:00:00Z")!
+        let cycleEnd = iso.date(from: "2026-12-12T02:00:00Z")! // now (Dec 08 18:00) + 3d 8h
+        let unexpectedRefillAt = iso.date(from: "2026-12-06T20:00:00Z")!
+
+        let gemini = QuotaSnapshot(
+            service: .gemini,
+            fiveHour: base.bundle.gemini.fiveHour,
+            weekly: QuotaWindow(remainingRatio: 0.72, resetAt: cycleEnd, windowDuration: QuotaWindow.weeklyDuration),
+            trendPoints: [0.95, 0.94, 0.94],
+            localTokens: .zero,
+            dataSource: .accountSession,
+            syncedAt: now,
+            sourceDevice: "MacBook-Pro"
+        )
+        let updatedBundle = QuotaSnapshotBundle(
+            gemini: gemini,
+            antigravity: base.bundle.antigravity,
+            preferences: base.bundle.preferences,
+            isSignedIn: true,
+            isGeminiSignedIn: true,
+            isAntigravitySignedIn: true,
+            accountDisplayLabel: GQuotaL10n.string(.accountLocalSessionLabel, language: language),
+            updatedAt: now
+        )
+
+        let resetEvents: [QuotaResetEvent] = [
+            QuotaResetEvent(
+                service: .gemini,
+                window: .weekly,
+                detectedAt: scheduledResetAt,
+                previousRemainingRatio: 0.18,
+                newRemainingRatio: 1.0,
+                expectedResetAt: scheduledResetAt,
+                kind: .scheduled
+            ),
+            QuotaResetEvent(
+                service: .gemini,
+                window: .weekly,
+                detectedAt: unexpectedRefillAt,
+                previousRemainingRatio: 0.43,
+                newRemainingRatio: 1.0,
+                expectedResetAt: cycleEnd,
+                kind: .unexpected
+            ),
+            QuotaResetEvent(
+                service: .antigravity,
+                window: .weekly,
+                detectedAt: iso.date(from: "2026-12-06T18:00:00Z")!,
+                previousRemainingRatio: 0.24,
+                newRemainingRatio: 1.0,
+                expectedResetAt: iso.date(from: "2026-12-06T18:00:00Z")!,
+                kind: .scheduled
+            ),
+            QuotaResetEvent(
+                service: .gemini,
+                window: .fiveHour,
+                detectedAt: now.addingTimeInterval(-4 * 3600),
+                previousRemainingRatio: 0.12,
+                newRemainingRatio: 1.0,
+                expectedResetAt: now.addingTimeInterval(-4 * 3600),
+                kind: .scheduled
+            )
+        ]
+
+        let quotaSamples: [QuotaHistorySample] = [
+            QuotaHistorySample(timestamp: scheduledResetAt, geminiFiveHourRemaining: 0.98, geminiWeeklyRemaining: 1.00, antigravityFiveHourRemaining: 0.40, antigravityWeeklyRemaining: 0.25),
+            QuotaHistorySample(timestamp: iso.date(from: "2026-12-05T14:00:00Z")!, geminiFiveHourRemaining: 0.72, geminiWeeklyRemaining: 0.82, antigravityFiveHourRemaining: 0.34, antigravityWeeklyRemaining: 0.24),
+            QuotaHistorySample(timestamp: iso.date(from: "2026-12-06T04:00:00Z")!, geminiFiveHourRemaining: 0.64, geminiWeeklyRemaining: 0.61, antigravityFiveHourRemaining: 0.28, antigravityWeeklyRemaining: 0.24),
+            QuotaHistorySample(timestamp: iso.date(from: "2026-12-06T18:00:00Z")!, geminiFiveHourRemaining: 0.46, geminiWeeklyRemaining: 0.43, antigravityFiveHourRemaining: 0.98, antigravityWeeklyRemaining: 1.00),
+            QuotaHistorySample(timestamp: unexpectedRefillAt, geminiFiveHourRemaining: 1.00, geminiWeeklyRemaining: 1.00, antigravityFiveHourRemaining: 0.94, antigravityWeeklyRemaining: 0.98),
+            QuotaHistorySample(timestamp: iso.date(from: "2026-12-07T08:00:00Z")!, geminiFiveHourRemaining: 0.88, geminiWeeklyRemaining: 0.92, antigravityFiveHourRemaining: 0.76, antigravityWeeklyRemaining: 0.93),
+            QuotaHistorySample(timestamp: iso.date(from: "2026-12-07T20:00:00Z")!, geminiFiveHourRemaining: 0.91, geminiWeeklyRemaining: 0.84, antigravityFiveHourRemaining: 0.64, antigravityWeeklyRemaining: 0.89),
+            QuotaHistorySample(timestamp: iso.date(from: "2026-12-08T08:00:00Z")!, geminiFiveHourRemaining: 0.94, geminiWeeklyRemaining: 0.78, antigravityFiveHourRemaining: 0.52, antigravityWeeklyRemaining: 0.87),
+            QuotaHistorySample(timestamp: now, geminiFiveHourRemaining: 0.94, geminiWeeklyRemaining: 0.72, antigravityFiveHourRemaining: 0.42, antigravityWeeklyRemaining: 0.85)
+        ]
+
+        return DashboardPresentationData(
+            bundle: updatedBundle,
+            selectedRange: base.selectedRange,
+            selectedSource: base.selectedSource,
+            hasAuthorizedLocalDirectory: base.hasAuthorizedLocalDirectory,
+            syncStatus: base.syncStatus,
+            efficiency: base.efficiency,
+            dailyBuckets: base.dailyBuckets,
+            currentMonthDailyBuckets: base.currentMonthDailyBuckets,
+            monthlyBuckets: base.monthlyBuckets,
+            modelSummaries: base.modelSummaries,
+            projectSummaries: base.projectSummaries,
+            sessions: base.sessions,
+            quotaSamples: quotaSamples,
+            resetEvents: resetEvents,
+            isRescanning: base.isRescanning,
             referenceDate: now
         )
     }

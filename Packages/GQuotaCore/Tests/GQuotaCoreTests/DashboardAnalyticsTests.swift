@@ -500,12 +500,12 @@ final class DashboardAnalyticsTests: XCTestCase {
             kind: .unexpected
         )
 
-        // Both present (picks latest weekly per service, ignores 5H)
+        // Both present (picks latest scheduled weekly per service, ignores 5H and mid-cycle unexpected refills)
         let bothWeekly = QuotaResetDetector.latestWeeklyResetEvents(
             from: [olderGeminiWeekly, weeklyReset, agyWeekly, newer5HScheduled, newerAgy5HUnexpected]
         )
         XCTAssertEqual(bothWeekly.gemini?.id, weeklyReset.id)
-        XCTAssertEqual(bothWeekly.antigravity?.id, agyWeekly.id)
+        XCTAssertNil(bothWeekly.antigravity)
         XCTAssertEqual(
             QuotaResetDetector.latestWeeklyResetEvent(for: .gemini, from: [olderGeminiWeekly, weeklyReset])?.id,
             weeklyReset.id
@@ -1295,10 +1295,10 @@ final class DashboardAnalyticsTests: XCTestCase {
         XCTAssertEqual(series.idealRemainingRatio(at: cycleStart), 1.0, accuracy: 1e-9)
         XCTAssertEqual(series.idealRemainingRatio(at: cycleEnd), 0.0, accuracy: 1e-9)
 
-        // 2. Weekly reset event after cycleStart resets effectiveStart and drops pre-reset points
-        //    (while ignoring 5H resets and other-service resets).
+        // 2. Unexpected mid-cycle refill keeps full cycle curve and records marker in `unexpectedRefillEvents`,
+        //    while scheduled weekly reset after cycleStart resets effectiveStart and drops pre-reset points.
         let weeklyResetAt = cycleStart.addingTimeInterval(36 * 3600)
-        let resetEvents = [
+        let unexpectedEvents = [
             QuotaResetEvent(service: .gemini, window: .weekly, detectedAt: weeklyResetAt, previousRemainingRatio: 0.30, newRemainingRatio: 1.0, kind: .unexpected),
             QuotaResetEvent(service: .gemini, window: .fiveHour, detectedAt: now.addingTimeInterval(-3600), previousRemainingRatio: 0.20, newRemainingRatio: 1.0, kind: .scheduled),
             QuotaResetEvent(service: .antigravity, window: .weekly, detectedAt: now.addingTimeInterval(-1800), previousRemainingRatio: 0.15, newRemainingRatio: 1.0, kind: .scheduled)
@@ -1311,11 +1311,27 @@ final class DashboardAnalyticsTests: XCTestCase {
             syncedAt: now,
             sourceDevice: "Mac"
         )
+        let unexpectedSeries = try XCTUnwrap(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: fastBurnSnapshot,
+            quotaSamples: samples,
+            resetEvents: unexpectedEvents,
+            referenceDate: now
+        ))
+        XCTAssertEqual(unexpectedSeries.effectiveStart, cycleStart)
+        XCTAssertEqual(unexpectedSeries.unexpectedRefillEvents.count, 1)
+        XCTAssertEqual(unexpectedSeries.unexpectedRefillEvents.first?.detectedAt, weeklyResetAt)
+
+        let scheduledEvents = [
+            QuotaResetEvent(service: .gemini, window: .weekly, detectedAt: weeklyResetAt, previousRemainingRatio: 0.30, newRemainingRatio: 1.0, kind: .scheduled),
+            QuotaResetEvent(service: .gemini, window: .fiveHour, detectedAt: now.addingTimeInterval(-3600), previousRemainingRatio: 0.20, newRemainingRatio: 1.0, kind: .scheduled),
+            QuotaResetEvent(service: .antigravity, window: .weekly, detectedAt: now.addingTimeInterval(-1800), previousRemainingRatio: 0.15, newRemainingRatio: 1.0, kind: .scheduled)
+        ]
         let postResetSeries = try XCTUnwrap(WeeklyQuotaBurndownCalculator.buildSeries(
             for: .gemini,
             currentSnapshot: fastBurnSnapshot,
             quotaSamples: samples,
-            resetEvents: resetEvents,
+            resetEvents: scheduledEvents,
             referenceDate: now
         ))
 
@@ -1987,5 +2003,387 @@ final class DashboardAnalyticsTests: XCTestCase {
             "新提交: a04e8c6 (feat(hysteria2): 新增選項)",
             "變更內容: 涵蓋 hysteria-gecko-obfs.js 與 index.js"
         ])
+    }
+
+    func testThreeLayerUnexpectedRefillDetectionAcrossStaleAndRecentWeeklyCycle() {
+        let iso = ISO8601DateFormatter()
+        let dec20 = iso.date(from: "2026-12-20T10:00:00Z")!
+        let dec25Morning = iso.date(from: "2026-12-25T08:00:00Z")!
+        let dec25AfterSleep = iso.date(from: "2026-12-25T11:00:00Z")!
+        let dec27ResetAt = iso.date(from: "2026-12-27T10:00:00Z")!
+
+        // Layer 1: Same resetAt anchor (still 12/27) even across .stale transition -> .unexpected
+        let prevStale = QuotaHistorySample(
+            timestamp: dec25Morning,
+            geminiFiveHourRemaining: 0.43,
+            geminiWeeklyRemaining: 0.43,
+            geminiWeeklyResetAt: dec27ResetAt,
+            geminiDataSource: .stale,
+            antigravityFiveHourRemaining: 0.80,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let currRecovered = QuotaHistorySample(
+            timestamp: dec25AfterSleep,
+            geminiFiveHourRemaining: 1.0,
+            geminiWeeklyRemaining: 1.0,
+            geminiWeeklyResetAt: dec27ResetAt,
+            geminiDataSource: .accountSession,
+            antigravityFiveHourRemaining: 0.80,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let layer1Events = QuotaResetDetector.detectResets(previous: prevStale, current: currRecovered)
+        let weeklyLayer1 = layer1Events.first { $0.service == .gemini && $0.window == .weekly }
+        XCTAssertEqual(weeklyLayer1?.kind, .unexpected)
+
+        // Layer 2: Previous resetAt missing, but current resetAt only ~2 days out (< 6.5 days) -> .unexpected
+        let prevNoAnchor = QuotaHistorySample(
+            timestamp: dec25Morning,
+            geminiFiveHourRemaining: 0.40,
+            geminiWeeklyRemaining: 0.40,
+            geminiWeeklyResetAt: nil,
+            geminiDataSource: .accountSession,
+            antigravityFiveHourRemaining: 0.80,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let layer2Events = QuotaResetDetector.detectResets(previous: prevNoAnchor, current: currRecovered)
+        let weeklyLayer2 = layer2Events.first { $0.service == .gemini && $0.window == .weekly }
+        XCTAssertEqual(weeklyLayer2?.kind, .unexpected)
+
+        // Layer 3: Both resetAts missing, but previous scheduled weekly reset was 5 days ago (< 6.5 days) -> .unexpected
+        let dec20Scheduled = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: dec20,
+            previousRemainingRatio: 0.12,
+            newRemainingRatio: 1.0,
+            expectedResetAt: dec20,
+            kind: .scheduled
+        )
+        let currNoAnchor = QuotaHistorySample(
+            timestamp: dec25AfterSleep,
+            geminiFiveHourRemaining: 1.0,
+            geminiWeeklyRemaining: 1.0,
+            geminiWeeklyResetAt: nil,
+            geminiDataSource: .accountSession,
+            antigravityFiveHourRemaining: 0.80,
+            antigravityWeeklyRemaining: 0.80
+        )
+        let layer3Events = QuotaResetDetector.detectResets(
+            previous: prevNoAnchor,
+            current: currNoAnchor,
+            recentResetEvents: [dec20Scheduled]
+        )
+        let weeklyLayer3 = layer3Events.first { $0.service == .gemini && $0.window == .weekly }
+        XCTAssertEqual(weeklyLayer3?.kind, .unexpected)
+    }
+
+    func testHistoricalReconciliationBurndownPreservationAndLatestWeeklyGuard() throws {
+        let iso = ISO8601DateFormatter()
+        let dec20 = iso.date(from: "2026-12-20T10:00:00Z")!
+        let dec22 = iso.date(from: "2026-12-22T12:00:00Z")!
+        let dec25 = iso.date(from: "2026-12-25T11:00:00Z")!
+        let dec26 = iso.date(from: "2026-12-26T09:00:00Z")!
+        let dec27 = iso.date(from: "2026-12-27T10:00:00Z")!
+
+        let event20 = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: dec20,
+            previousRemainingRatio: 0.15,
+            newRemainingRatio: 1.0,
+            expectedResetAt: dec20,
+            kind: .scheduled
+        )
+        // Misclassified as .scheduled on Dec 25 (only 5 days after Dec 20)
+        let misclassified25 = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: dec25,
+            previousRemainingRatio: 0.43,
+            newRemainingRatio: 1.0,
+            expectedResetAt: dec27,
+            kind: .scheduled
+        )
+
+        let tempDir = try makeTempDir()
+        let store = UsageHistoryStore(baseDirectoryURL: tempDir)
+        try store.recordResetEvents([event20, misclassified25], referenceDate: dec26)
+
+        let bundle = QuotaSnapshotBundle(
+            gemini: QuotaSnapshot(
+                service: .gemini,
+                fiveHour: QuotaWindow(remainingRatio: 0.90, resetAt: dec26.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.95, resetAt: dec27, windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .accountSession,
+                syncedAt: dec26,
+                sourceDevice: "Mac"
+            ),
+            antigravity: .unauthenticated(service: .antigravity, now: dec26, device: "Mac"),
+            isSignedIn: true,
+            updatedAt: dec26
+        )
+
+        // Loading with bundle reconciles Dec 25 from .scheduled -> .unexpected and persists it
+        let loaded = store.resetEvents(in: .all, currentBundle: bundle, referenceDate: dec26)
+        let reconciled25 = try XCTUnwrap(loaded.first { $0.id == misclassified25.id })
+        XCTAssertEqual(reconciled25.kind, .unexpected)
+        XCTAssertEqual(reconciled25.detectedAt, dec25)
+
+        // Latest weekly reset ignores Dec 25 (.unexpected) and preserves Dec 20 (.scheduled)
+        let latest = QuotaResetDetector.latestWeeklyResetEvent(for: .gemini, from: loaded)
+        XCTAssertEqual(latest?.id, event20.id)
+
+        // Burndown series keeps full Dec 20 -> Dec 27 curve and attaches Dec 25 unexpectedRefillEvents
+        let sample22 = QuotaHistorySample(
+            timestamp: dec22,
+            geminiFiveHourRemaining: 0.70,
+            geminiWeeklyRemaining: 0.65,
+            geminiWeeklyResetAt: dec27,
+            geminiDataSource: .accountSession,
+            antigravityFiveHourRemaining: nil,
+            antigravityWeeklyRemaining: nil
+        )
+        let series = try XCTUnwrap(WeeklyQuotaBurndownCalculator.buildSeries(
+            for: .gemini,
+            currentSnapshot: bundle.gemini,
+            quotaSamples: [sample22],
+            resetEvents: loaded,
+            referenceDate: dec26
+        ))
+        XCTAssertEqual(series.effectiveStart, dec20)
+        XCTAssertTrue(series.points.contains { $0.timestamp == dec22 })
+        XCTAssertEqual(series.unexpectedRefillEvents.map(\.id), [misclassified25.id])
+    }
+
+    func testLegacyResetEventsDecodeAndCorruptedFileBackupProtection() throws {
+        let tempDir = try makeTempDir()
+        let resetURL = tempDir.appendingPathComponent("reset_events.json", isDirectory: false)
+
+        // 1. Legacy JSON decoding compatibility (without unexpected fields)
+        let legacyJSON = """
+        [
+          {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "service": "gemini",
+            "window": "weekly",
+            "detectedAt": "2026-12-20T10:00:00Z",
+            "previousRemainingRatio": 0.25,
+            "newRemainingRatio": 1.0,
+            "kind": "scheduled"
+          }
+        ]
+        """
+        try legacyJSON.data(using: .utf8)!.write(to: resetURL)
+        let store = UsageHistoryStore(baseDirectoryURL: tempDir)
+        let decoded = store.resetEvents(in: .all, referenceDate: ISO8601DateFormatter().date(from: "2026-12-26T00:00:00Z")!)
+        XCTAssertEqual(decoded.count, 1)
+        XCTAssertEqual(decoded.first?.kind, .scheduled)
+
+        // 2. Corrupted JSON triggers automatic `.corrupted-*.bak` backup before returning empty
+        let corruptDir = try makeTempDir()
+        let corruptURL = corruptDir.appendingPathComponent("reset_events.json", isDirectory: false)
+        try "{ not valid json".data(using: .utf8)!.write(to: corruptURL)
+        let corruptStore = UsageHistoryStore(baseDirectoryURL: corruptDir)
+        let emptyResult = corruptStore.resetEvents(in: .all, referenceDate: Date())
+        XCTAssertTrue(emptyResult.isEmpty)
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: corruptDir.path)
+        XCTAssertTrue(files.contains { $0.hasPrefix("reset_events.json.corrupted-") && $0.hasSuffix(".bak") })
+    }
+
+    func testCloudFolderSyncMergeSanitizationAndFriendlyPaths() throws {
+        // Friendly path formatting
+        XCTAssertEqual(
+            CloudFolderSyncManager.formatFriendlyPath(for: "/Users/alice/Library/Mobile Documents/com~apple~CloudDocs/GQuota"),
+            "iCloud Drive / GQuota"
+        )
+        XCTAssertEqual(
+            CloudFolderSyncManager.formatFriendlyPath(for: "/Users/alice/Library/CloudStorage/GoogleDrive-alice@gmail.com/My Drive/GQuota"),
+            "Google Drive / My Drive/GQuota"
+        )
+        XCTAssertEqual(
+            CloudFolderSyncManager.formatFriendlyPath(for: "/Users/alice/Library/CloudStorage/OneDrive-Personal/GQuota"),
+            "OneDrive / GQuota"
+        )
+        XCTAssertEqual(
+            CloudFolderSyncManager.formatFriendlyPath(for: "/Users/alice/Dropbox/GQuota"),
+            "Dropbox / GQuota"
+        )
+
+        let iso = ISO8601DateFormatter()
+        let now = iso.date(from: "2026-12-25T12:00:00Z")!
+        let earlier = iso.date(from: "2026-12-20T10:00:00Z")!
+
+        let localDir = try makeTempDir()
+        let syncDir = try makeTempDir()
+        let localStore = UsageHistoryStore(baseDirectoryURL: localDir)
+
+        let localSession = SessionTokenRecord(
+            sessionId: "sess-1",
+            startedAt: earlier,
+            endedAt: earlier.addingTimeInterval(300),
+            projectName: "/Users/alice/Projects/SecretApp",
+            modelName: "gemini-2.5-pro",
+            inputTokens: 1000,
+            outputTokens: 500,
+            estimatedCostUSD: 0.05,
+            sessionTitle: "Private Title",
+            sessionSummary: "Private Summary",
+            contentHighlights: ["Secret bullet"]
+        )
+        try localStore.saveSessions([localSession], referenceDate: now)
+
+        let remotePayload = CloudSyncPayload(
+            updatedAt: now.addingTimeInterval(-60),
+            resetEvents: [
+                QuotaResetEvent(
+                    service: .gemini,
+                    window: .weekly,
+                    detectedAt: earlier,
+                    previousRemainingRatio: 0.2,
+                    newRemainingRatio: 1.0,
+                    kind: .scheduled
+                )
+            ],
+            quotaSamples: [
+                QuotaHistorySample(
+                    timestamp: earlier,
+                    geminiFiveHourRemaining: 0.5,
+                    geminiWeeklyRemaining: 0.8,
+                    antigravityFiveHourRemaining: 0.6,
+                    antigravityWeeklyRemaining: 0.9
+                )
+            ],
+            sessions: [
+                SessionTokenRecord(
+                    sessionId: "sess-1",
+                    startedAt: earlier,
+                    endedAt: earlier.addingTimeInterval(600),
+                    projectName: "SecretApp",
+                    modelName: "gemini-2.5-pro",
+                    inputTokens: 2000,
+                    outputTokens: 800,
+                    estimatedCostUSD: 0.10
+                )
+            ],
+            archiveDailyFallback: []
+        )
+        let syncFileURL = syncDir.appendingPathComponent(CloudFolderSyncManager.syncFileName)
+        try QuotaSnapshot.makeJSONEncoder().encode(remotePayload).write(to: syncFileURL)
+
+        let defaults = UserDefaults(suiteName: "GQuotaCloudSyncTest-\(UUID().uuidString)")!
+        let manager = CloudFolderSyncManager(userDefaults: defaults)
+        try manager.sync(withFolderURL: syncDir, historyStore: localStore, referenceDate: now)
+
+        // Merged remote file must be sanitized (no private title/summary/path)
+        let rawMerged = try String(contentsOf: syncFileURL, encoding: .utf8)
+        XCTAssertFalse(rawMerged.contains("Private Title"))
+        XCTAssertFalse(rawMerged.contains("Private Summary"))
+        XCTAssertFalse(rawMerged.contains("/Users/alice"))
+
+        // Local store gets merged higher-token session AND preserves local title/summary
+        let mergedSessions = localStore.sessions(in: .all, referenceDate: now)
+        XCTAssertEqual(mergedSessions.count, 1)
+        XCTAssertEqual(mergedSessions.first?.totalTokens, 2800)
+        XCTAssertEqual(mergedSessions.first?.sessionTitle, "Private Title")
+        XCTAssertEqual(localStore.resetEvents(in: .all, referenceDate: now).count, 1)
+        XCTAssertEqual(localStore.quotaSamples(in: .all, referenceDate: now).count, 1)
+    }
+
+    func testCloudSyncProviderDefaultPickerDirectories() throws {
+        let fm = FileManager.default
+        let homeEmpty = try makeTempDir()
+
+        // 1. iCloud Drive missing -> fallback to home (detected = false)
+        let iCloudMissing = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .iCloudDrive, homeDirectoryURL: homeEmpty)
+        XCTAssertEqual(iCloudMissing.url.standardizedFileURL, homeEmpty.standardizedFileURL)
+        XCTAssertFalse(iCloudMissing.detected)
+        XCTAssertEqual(
+            CloudFolderSyncManager.defaultPickerDirectoryURL(homeDirectoryURL: homeEmpty).standardizedFileURL,
+            homeEmpty.standardizedFileURL
+        )
+
+        // 2. Google Drive missing (no CloudStorage) -> fallback to home (detected = false)
+        let gDriveMissing = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeEmpty)
+        XCTAssertEqual(gDriveMissing.url.standardizedFileURL, homeEmpty.standardizedFileURL)
+        XCTAssertFalse(gDriveMissing.detected)
+
+        // 3. Custom missing CloudStorage -> fallback to home (detected = true)
+        let customMissing = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .custom, homeDirectoryURL: homeEmpty)
+        XCTAssertEqual(customMissing.url.standardizedFileURL, homeEmpty.standardizedFileURL)
+        XCTAssertTrue(customMissing.detected)
+
+        // 4. iCloud Drive present without GQuota -> com~apple~CloudDocs
+        let homeICloud = try makeTempDir()
+        let iCloudDocs = homeICloud
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        try fm.createDirectory(at: iCloudDocs, withIntermediateDirectories: true)
+        let iCloudRoot = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .iCloudDrive, homeDirectoryURL: homeICloud)
+        XCTAssertEqual(iCloudRoot.url.standardizedFileURL, iCloudDocs.standardizedFileURL)
+        XCTAssertTrue(iCloudRoot.detected)
+
+        // 5. iCloud Drive present with GQuota -> com~apple~CloudDocs/GQuota
+        let iCloudGQuota = iCloudDocs.appendingPathComponent("GQuota", isDirectory: true)
+        try fm.createDirectory(at: iCloudGQuota, withIntermediateDirectories: true)
+        let iCloudSubdir = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .iCloudDrive, homeDirectoryURL: homeICloud)
+        XCTAssertEqual(iCloudSubdir.url.standardizedFileURL, iCloudGQuota.standardizedFileURL)
+        XCTAssertTrue(iCloudSubdir.detected)
+        XCTAssertEqual(
+            CloudFolderSyncManager.defaultPickerDirectoryURL(homeDirectoryURL: homeICloud).standardizedFileURL,
+            iCloudGQuota.standardizedFileURL
+        )
+
+        // 6. Google Drive in CloudStorage with My Drive (no GQuota) + custom prefers CloudStorage
+        let homeGDriveEN = try makeTempDir()
+        let cloudStorageEN = homeGDriveEN.appendingPathComponent("Library/CloudStorage", isDirectory: true)
+        let myDriveEN = cloudStorageEN.appendingPathComponent("GoogleDrive-bob@gmail.com/My Drive", isDirectory: true)
+        let myDriveENOther = cloudStorageEN.appendingPathComponent("GoogleDrive-alice@gmail.com/My Drive", isDirectory: true)
+        try fm.createDirectory(at: myDriveEN, withIntermediateDirectories: true)
+        try fm.createDirectory(at: myDriveENOther, withIntermediateDirectories: true)
+
+        let gDriveEN = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeGDriveEN)
+        XCTAssertEqual(gDriveEN.url.standardizedFileURL, myDriveENOther.standardizedFileURL)
+        XCTAssertTrue(gDriveEN.detected)
+
+        let customWithCloudStorage = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .custom, homeDirectoryURL: homeGDriveEN)
+        XCTAssertEqual(customWithCloudStorage.url.standardizedFileURL, cloudStorageEN.standardizedFileURL)
+        XCTAssertTrue(customWithCloudStorage.detected)
+
+        // 7. Google Drive with existing GQuota subdir under My Drive
+        let gDriveENGQuota = myDriveENOther.appendingPathComponent("GQuota", isDirectory: true)
+        try fm.createDirectory(at: gDriveENGQuota, withIntermediateDirectories: true)
+        let gDriveENSubdir = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeGDriveEN)
+        XCTAssertEqual(gDriveENSubdir.url.standardizedFileURL, gDriveENGQuota.standardizedFileURL)
+        XCTAssertTrue(gDriveENSubdir.detected)
+
+        // 8. Google Drive with localized 我的雲端硬碟 and existing GQuota
+        let homeGDriveZH = try makeTempDir()
+        let myDriveZH = homeGDriveZH.appendingPathComponent("Library/CloudStorage/GoogleDrive-user@gmail.com/我的雲端硬碟", isDirectory: true)
+        try fm.createDirectory(at: myDriveZH, withIntermediateDirectories: true)
+        let gDriveZH = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeGDriveZH)
+        XCTAssertEqual(gDriveZH.url.standardizedFileURL, myDriveZH.standardizedFileURL)
+        XCTAssertTrue(gDriveZH.detected)
+
+        let gDriveZHGQuota = myDriveZH.appendingPathComponent("GQuota", isDirectory: true)
+        try fm.createDirectory(at: gDriveZHGQuota, withIntermediateDirectories: true)
+        let gDriveZHSubdir = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeGDriveZH)
+        XCTAssertEqual(gDriveZHSubdir.url.standardizedFileURL, gDriveZHGQuota.standardizedFileURL)
+        XCTAssertTrue(gDriveZHSubdir.detected)
+
+        // 9. Legacy ~/Google Drive fallback
+        let homeLegacy = try makeTempDir()
+        let legacyGDrive = homeLegacy.appendingPathComponent("Google Drive", isDirectory: true)
+        try fm.createDirectory(at: legacyGDrive, withIntermediateDirectories: true)
+        let gDriveLegacy = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeLegacy)
+        XCTAssertEqual(gDriveLegacy.url.standardizedFileURL, legacyGDrive.standardizedFileURL)
+        XCTAssertTrue(gDriveLegacy.detected)
+
+        // 10. CloudStorage exists without Google Drive -> fallback to CloudStorage (detected = false)
+        let homeNoGDrive = try makeTempDir()
+        let emptyCloudStorage = homeNoGDrive.appendingPathComponent("Library/CloudStorage", isDirectory: true)
+        try fm.createDirectory(at: emptyCloudStorage, withIntermediateDirectories: true)
+        let gDriveFallbackCS = CloudFolderSyncManager.defaultPickerDirectoryURL(for: .googleDrive, homeDirectoryURL: homeNoGDrive)
+        XCTAssertEqual(gDriveFallbackCS.url.standardizedFileURL, emptyCloudStorage.standardizedFileURL)
+        XCTAssertFalse(gDriveFallbackCS.detected)
     }
 }

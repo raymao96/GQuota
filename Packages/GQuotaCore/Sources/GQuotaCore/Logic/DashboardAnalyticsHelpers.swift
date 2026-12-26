@@ -200,6 +200,29 @@ public struct WeeklyBurndownSeries: Equatable, Sendable {
     public let points: [WeeklyBurndownPoint]
     public let currentRemainingRatio: Double
     public let idealRemainingRatio: Double
+    public let unexpectedRefillEvents: [QuotaResetEvent]
+
+    public init(
+        service: PoolKind,
+        cycleStart: Date,
+        cycleEnd: Date,
+        effectiveStart: Date,
+        referenceDate: Date,
+        points: [WeeklyBurndownPoint],
+        currentRemainingRatio: Double,
+        idealRemainingRatio: Double,
+        unexpectedRefillEvents: [QuotaResetEvent] = []
+    ) {
+        self.service = service
+        self.cycleStart = cycleStart
+        self.cycleEnd = cycleEnd
+        self.effectiveStart = effectiveStart
+        self.referenceDate = referenceDate
+        self.points = points
+        self.currentRemainingRatio = currentRemainingRatio
+        self.idealRemainingRatio = idealRemainingRatio
+        self.unexpectedRefillEvents = unexpectedRefillEvents
+    }
 
     public var currentRemainingPercent: Double {
         currentRemainingRatio * 100.0
@@ -265,12 +288,22 @@ public enum WeeklyQuotaBurndownCalculator {
             .filter { event in
                 event.service == service
                     && event.window == .weekly
+                    && event.kind == .scheduled
                     && event.detectedAt > cycleStart
                     && event.detectedAt <= referenceDate
             }
             .map(\.detectedAt)
             .max()
         let effectiveStart = min(referenceDate, max(cycleStart, latestWeeklyResetAt ?? cycleStart))
+        let unexpectedRefills = resetEvents
+            .filter { event in
+                event.service == service
+                    && event.window == .weekly
+                    && event.kind == .unexpected
+                    && event.detectedAt > effectiveStart
+                    && event.detectedAt <= referenceDate
+            }
+            .sorted { $0.detectedAt < $1.detectedAt }
 
         let filteredSamples: [(timestamp: Date, remainingRatio: Double)] = quotaSamples
             .compactMap { sample in
@@ -328,7 +361,8 @@ public enum WeeklyQuotaBurndownCalculator {
             referenceDate: referenceDate,
             points: points,
             currentRemainingRatio: currentRatio,
-            idealRemainingRatio: idealNow
+            idealRemainingRatio: idealNow,
+            unexpectedRefillEvents: unexpectedRefills
         )
     }
 }

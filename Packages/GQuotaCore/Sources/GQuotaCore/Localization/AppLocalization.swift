@@ -433,6 +433,28 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case popoverResumeCloudInSettings = "popover.local_summary.resume_cloud_settings"
     case settingsSyncCloudQuotas = "settings.sync_cloud_quotas"
     case settingsCloudSyncPausedNote = "settings.cloud_sync_paused_note"
+
+    // Cloud Folder Backup & Sync
+    case settingsCloudBackupTitle = "settings.cloud_backup.title"
+    case settingsCloudBackupDescription = "settings.cloud_backup.description"
+    case settingsCloudBackupChooseFolder = "settings.cloud_backup.choose_folder"
+    case settingsCloudBackupProviderICloud = "settings.cloud_backup.provider_icloud"
+    case settingsCloudBackupProviderGoogleDrive = "settings.cloud_backup.provider_google_drive"
+    case settingsCloudBackupProviderOther = "settings.cloud_backup.provider_other"
+    case settingsCloudBackupProviderOtherFolder = "settings.cloud_backup.provider_other_folder"
+    case settingsCloudBackupPanelTitle = "settings.cloud_backup.panel_title"
+    case settingsCloudBackupPanelTitleICloud = "settings.cloud_backup.panel_title_icloud"
+    case settingsCloudBackupPanelTitleGoogleDrive = "settings.cloud_backup.panel_title_google_drive"
+    case settingsCloudBackupPanelMessage = "settings.cloud_backup.panel_message"
+    case settingsCloudBackupPanelMessageICloudMissing = "settings.cloud_backup.panel_message_icloud_missing"
+    case settingsCloudBackupPanelMessageGoogleDriveMissing = "settings.cloud_backup.panel_message_google_drive_missing"
+    case settingsCloudBackupSyncedFormat = "settings.cloud_backup.synced_format"
+    case settingsCloudBackupNotSynced = "settings.cloud_backup.not_synced"
+    case settingsCloudBackupFailedFormat = "settings.cloud_backup.failed_format"
+    case settingsCloudBackupSyncNow = "settings.cloud_backup.sync_now"
+    case settingsCloudBackupTurnOff = "settings.cloud_backup.turn_off"
+    case settingsCloudBackupDisableConfirmTitle = "settings.cloud_backup.disable_confirm_title"
+    case settingsCloudBackupDisableConfirmBody = "settings.cloud_backup.disable_confirm_body"
 }
 
 /// Thread-safe, bundle-backed localization resolver that works identically across `swift test` and `xcodebuild`.

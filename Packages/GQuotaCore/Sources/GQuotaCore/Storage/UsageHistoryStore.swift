@@ -135,12 +135,13 @@ public final class UsageHistoryStore: @unchecked Sendable {
 
     public func resetEvents(
         in range: UsageDateRangeFilter = .all,
+        currentBundle: QuotaSnapshotBundle? = nil,
         referenceDate: Date = Date(),
         calendar: Calendar = .current
     ) -> [QuotaResetEvent] {
         lock.withLock {
             filterResetEvents(
-                loadAllResetEventsLocked(),
+                loadAllResetEventsLocked(currentBundle: currentBundle, referenceDate: referenceDate),
                 in: range,
                 referenceDate: referenceDate,
                 calendar: calendar
@@ -226,12 +227,13 @@ public final class UsageHistoryStore: @unchecked Sendable {
     public func dashboardAnalyticsSnapshot(
         in range: UsageDateRangeFilter,
         sourceFilter: UsageSourceFilter = .all,
+        currentBundle: QuotaSnapshotBundle? = nil,
         referenceDate: Date = Date(),
         calendar: Calendar = .current
     ) -> DashboardAnalyticsSnapshot {
         lock.withLock {
             let allQuota = loadAllQuotaSamplesLocked()
-            let allResets = loadAllResetEventsLocked()
+            let allResets = loadAllResetEventsLocked(currentBundle: currentBundle, referenceDate: referenceDate)
             let allSessions = loadAllSessionsLocked()
             let fallbacks = sourceFilter == .all ? loadFallbackDailyLocked() : []
 
@@ -417,6 +419,120 @@ public final class UsageHistoryStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - Cloud Folder Sync Helpers
+
+    /// Exports a sanitized snapshot of persisted usage & reset history for cloud folder synchronization.
+    public func exportSyncPayload(
+        currentBundle: QuotaSnapshotBundle? = nil,
+        referenceDate: Date = Date()
+    ) -> CloudSyncPayload {
+        lock.withLock {
+            let events = loadAllResetEventsLocked(currentBundle: currentBundle, referenceDate: referenceDate)
+            let samples = loadAllQuotaSamplesLocked()
+            let sessions = loadAllSessionsLocked().map(CloudFolderSyncManager.sanitizeSessionForSync)
+            let fallback = loadFallbackDailyLocked()
+            return CloudSyncPayload(
+                updatedAt: referenceDate,
+                resetEvents: events,
+                quotaSamples: samples,
+                sessions: sessions,
+                archiveDailyFallback: fallback
+            )
+        }
+    }
+
+    /// Persists a merged `CloudSyncPayload` atomically without losing richer local session titles/summaries.
+    public func applyMergedSyncPayload(
+        _ payload: CloudSyncPayload,
+        referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) throws {
+        try lock.withLock {
+            let base = try resolvedBaseDirectoryURL()
+            let fm = FileManager.default
+            try fm.createDirectory(at: base, withIntermediateDirectories: true)
+            let cutoff = cutoffDate(from: referenceDate, calendar: calendar)
+            let monthFmt = Self.monthFormatter(calendar: calendar)
+
+            // 1. Reset events
+            let eventsURL = try resetEventsFileURL()
+            let validEvents = payload.resetEvents
+                .filter { $0.detectedAt >= cutoff }
+                .sorted { $0.detectedAt > $1.detectedAt }
+            try writeArrayAtomically(validEvents, to: eventsURL)
+            cachedAllResetEvents = validEvents
+
+            // 2. Quota samples partitioned by YYYY-MM.json
+            let samplesDir = try samplesDirectoryURL()
+            try fm.createDirectory(at: samplesDir, withIntermediateDirectories: true)
+            let validSamples = payload.quotaSamples
+                .filter { $0.timestamp >= cutoff }
+                .sorted { $0.timestamp < $1.timestamp }
+            let samplesByMonth = Dictionary(grouping: validSamples) { monthFmt.string(from: $0.timestamp) }
+            for (monthKey, items) in samplesByMonth {
+                let fileURL = samplesDir.appendingPathComponent("\(monthKey).json", isDirectory: false)
+                try writeArrayAtomically(items.sorted { $0.timestamp < $1.timestamp }, to: fileURL)
+            }
+            try pruneMonthlyFilesLocked(in: samplesDir, cutoff: cutoff, calendar: calendar)
+            cachedAllQuotaSamples = validSamples
+            cachedLatestSample = validSamples.max(by: { $0.timestamp < $1.timestamp })
+            hasLoadedLatestSample = true
+
+            // 3. Sessions partitioned by YYYY-MM.json (preserve local title/summary/highlights when available)
+            let existingLocalByID = Dictionary(
+                uniqueKeysWithValues: loadAllSessionsLocked().map { ($0.sessionId, $0) }
+            )
+            let mergedSessions: [SessionTokenRecord] = payload.sessions
+                .filter { $0.endedAt >= cutoff }
+                .map { incoming in
+                    guard let local = existingLocalByID[incoming.sessionId] else { return incoming }
+                    if local.totalTokens > incoming.totalTokens {
+                        return local
+                    }
+                    return SessionTokenRecord(
+                        sessionId: incoming.sessionId,
+                        startedAt: incoming.startedAt,
+                        endedAt: incoming.endedAt,
+                        projectName: local.projectName.isEmpty ? incoming.projectName : local.projectName,
+                        modelName: incoming.modelName,
+                        source: incoming.source,
+                        clientSource: incoming.clientSource,
+                        callCount: incoming.callCount,
+                        inputTokens: incoming.inputTokens,
+                        outputTokens: incoming.outputTokens,
+                        thinkingTokens: incoming.thinkingTokens,
+                        cacheReadTokens: incoming.cacheReadTokens,
+                        cacheWriteTokens: incoming.cacheWriteTokens,
+                        totalTokens: incoming.totalTokens,
+                        estimatedCostUSD: incoming.estimatedCostUSD,
+                        isPriced: incoming.isPriced,
+                        unpricedTokens: incoming.unpricedTokens,
+                        calls: incoming.calls,
+                        sessionTitle: local.sessionTitle ?? incoming.sessionTitle,
+                        sessionSummary: local.sessionSummary ?? incoming.sessionSummary,
+                        contentHighlights: local.contentHighlights.isEmpty ? incoming.contentHighlights : local.contentHighlights
+                    )
+                }
+            let sessionsDir = try sessionsDirectoryURL()
+            try fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+            let sessionsByMonth = Dictionary(grouping: mergedSessions) { monthFmt.string(from: $0.startedAt) }
+            for (monthKey, items) in sessionsByMonth {
+                let fileURL = sessionsDir.appendingPathComponent("\(monthKey).json", isDirectory: false)
+                try writeArrayAtomically(items.sorted { $0.endedAt > $1.endedAt }, to: fileURL)
+            }
+            try pruneMonthlyFilesLocked(in: sessionsDir, cutoff: cutoff, calendar: calendar)
+            cachedAllSessions = mergedSessions.sorted { $0.endedAt > $1.endedAt }
+
+            // 4. Archive daily fallback
+            let fallbackURL = try archiveDailyFallbackFileURL()
+            let validFallback = payload.archiveDailyFallback
+                .filter { $0.date >= cutoff }
+                .sorted { $0.date < $1.date }
+            try writeArrayAtomically(validFallback, to: fallbackURL)
+            cachedFallbackDaily = validFallback
+        }
+    }
+
     // MARK: - Internal Helpers & Pure Aggregations
 
     private func loadAllQuotaSamplesLocked() -> [QuotaHistorySample] {
@@ -439,18 +555,31 @@ public final class UsageHistoryStore: @unchecked Sendable {
         return sorted
     }
 
-    private func loadAllResetEventsLocked() -> [QuotaResetEvent] {
+    private func loadAllResetEventsLocked(
+        currentBundle: QuotaSnapshotBundle? = nil,
+        referenceDate: Date = Date()
+    ) -> [QuotaResetEvent] {
+        let baseEvents: [QuotaResetEvent]
         if let cachedAllResetEvents {
-            return cachedAllResetEvents
-        }
-        guard let url = try? resetEventsFileURL(),
-              let events = try? loadArray(QuotaResetEvent.self, from: url) else {
+            baseEvents = cachedAllResetEvents
+        } else if let url = try? resetEventsFileURL(),
+                  let events = try? loadArray(QuotaResetEvent.self, from: url) {
+            baseEvents = events.sorted { $0.detectedAt > $1.detectedAt }
+        } else {
             cachedAllResetEvents = []
             return []
         }
-        let sorted = events.sorted { $0.detectedAt > $1.detectedAt }
-        cachedAllResetEvents = sorted
-        return sorted
+
+        let reconciled = QuotaResetDetector.reconcileHistoricalWeeklyEvents(
+            baseEvents,
+            currentBundle: currentBundle,
+            referenceDate: referenceDate
+        )
+        if reconciled != baseEvents, let url = try? resetEventsFileURL() {
+            try? writeArrayAtomically(reconciled, to: url)
+        }
+        cachedAllResetEvents = reconciled
+        return reconciled
     }
 
     private func loadAllSessionsLocked() -> [SessionTokenRecord] {
@@ -939,7 +1068,26 @@ public final class UsageHistoryStore: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let data = try Data(contentsOf: url)
         guard !data.isEmpty else { return [] }
-        return try QuotaSnapshot.makeJSONDecoder().decode([T].self, from: data)
+        do {
+            return try QuotaSnapshot.makeJSONDecoder().decode([T].self, from: data)
+        } catch {
+            backupCorruptedFile(at: url)
+            throw error
+        }
+    }
+
+    private func backupCorruptedFile(at url: URL) {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: Date())
+        let backupURL = url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.lastPathComponent).corrupted-\(stamp).bak", isDirectory: false)
+        if !FileManager.default.fileExists(atPath: backupURL.path) {
+            try? FileManager.default.copyItem(at: url, to: backupURL)
+        }
     }
 
     private func writeArrayAtomically<T: Encodable>(_ items: [T], to url: URL) throws {
