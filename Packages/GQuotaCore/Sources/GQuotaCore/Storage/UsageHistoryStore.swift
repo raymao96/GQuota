@@ -1004,11 +1004,14 @@ public final class UsageHistoryStore: @unchecked Sendable {
         var existing = (try? loadArray(QuotaResetEvent.self, from: url)) ?? []
 
         for event in incoming {
+            let dedupWindow: TimeInterval = (event.window == .weekly && event.kind == .unexpected)
+                ? QuotaResetDetector.unexpectedWeeklyDeduplicationInterval
+                : 300
             let isDuplicate = existing.contains { old in
                 old.service == event.service
                     && old.window == event.window
                     && old.kind == event.kind
-                    && abs(old.detectedAt.timeIntervalSince(event.detectedAt)) < 300
+                    && abs(old.detectedAt.timeIntervalSince(event.detectedAt)) < dedupWindow
             }
             if !isDuplicate {
                 existing.append(event)

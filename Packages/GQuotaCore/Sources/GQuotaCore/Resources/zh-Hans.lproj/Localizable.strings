@@ -228,6 +228,7 @@
 "dashboard.resets.estimated_cycle_start" = "推算周期起点";
 "dashboard.resets.window_5h" = "5 小时";
 "dashboard.resets.window_week" = "本周";
+"dashboard.resets.observed_remaining_format" = "检测时已消耗部分额度，实际观测剩余 %@";
 
 "dashboard.sessions.search_placeholder" = "搜索标题、项目、模型或会话";
 "dashboard.sessions.sort_recent" = "最新";

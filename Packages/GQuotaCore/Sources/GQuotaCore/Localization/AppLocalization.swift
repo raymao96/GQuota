@@ -318,6 +318,7 @@ public enum GQuotaLocalizationKey: String, CaseIterable, Sendable {
     case dashboardResetEstimatedCycleStart = "dashboard.resets.estimated_cycle_start"
     case dashboardResetWindow5H = "dashboard.resets.window_5h"
     case dashboardResetWindowWeek = "dashboard.resets.window_week"
+    case dashboardResetObservedRemainingFormat = "dashboard.resets.observed_remaining_format"
 
     // Dashboard Sessions, Models, Projects, Daily, Monthly
     case dashboardSearchSessions = "dashboard.sessions.search_placeholder"

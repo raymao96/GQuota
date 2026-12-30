@@ -356,6 +356,19 @@ public struct DashboardQuotasResetsView: View {
         let cycleSpan = max(1.0, series.cycleEnd.timeIntervalSince(series.cycleStart))
         let nowProgress = QuotaWindow.clamp(series.referenceDate.timeIntervalSince(series.cycleStart) / cycleSpan)
         let nowLabelAlignment: Alignment = nowProgress < 0.12 ? .leading : (nowProgress > 0.88 ? .trailing : .center)
+        let labeledRefillIDs: Set<UUID> = {
+            var kept = Set<UUID>()
+            var lastLabeledProgress: Double?
+            for event in series.unexpectedRefillEvents.sorted(by: { $0.detectedAt < $1.detectedAt }) {
+                let progress = QuotaWindow.clamp(event.detectedAt.timeIntervalSince(series.cycleStart) / cycleSpan)
+                if let last = lastLabeledProgress, progress - last < 0.15 {
+                    continue
+                }
+                kept.insert(event.id)
+                lastLabeledProgress = progress
+            }
+            return kept
+        }()
 
         Chart {
             LineMark(
@@ -405,6 +418,7 @@ public struct DashboardQuotasResetsView: View {
             ForEach(series.unexpectedRefillEvents) { refillEvent in
                 let eventProgress = QuotaWindow.clamp(refillEvent.detectedAt.timeIntervalSince(series.cycleStart) / cycleSpan)
                 let nearNow = abs(nowProgress - eventProgress) < 0.18
+                let shouldShowLabel = labeledRefillIDs.contains(refillEvent.id)
                 let refillLabelAlignment: Alignment = {
                     if eventProgress < 0.15 { return .leading }
                     if eventProgress > 0.85 { return .trailing }
@@ -423,10 +437,12 @@ public struct DashboardQuotasResetsView: View {
                         spacing: nearNow ? 16 : 4,
                         overflowResolution: .init(x: .fit(to: .plot), y: .disabled)
                     ) {
-                        Text(GQuotaL10n.string(.dashboardResetUnexpected, language: lang))
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(DashboardPalette.costAmber)
-                            .fixedSize()
+                        if shouldShowLabel {
+                            Text(GQuotaL10n.string(.dashboardResetUnexpected, language: lang))
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(DashboardPalette.costAmber)
+                                .fixedSize()
+                        }
                     }
             }
 
@@ -881,10 +897,13 @@ public struct DashboardQuotasResetsView: View {
 
             switch entry {
             case .recorded(let event):
-                Text("\(TokenFormatter.formatPercent(event.previousRemainingRatio)) → \(TokenFormatter.formatPercent(event.newRemainingRatio))")
+                let displayedNewRatio = Self.resolvedDisplayedNewRatio(for: event)
+                let observedTooltip = Self.observedRatioTooltip(for: event, language: lang)
+                Text("\(TokenFormatter.formatPercent(event.previousRemainingRatio)) → \(TokenFormatter.formatPercent(displayedNewRatio))")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                    .help(observedTooltip ?? "")
 
                 if event.kind == .scheduled {
                     SubtleMetadataTag(
@@ -906,6 +925,19 @@ public struct DashboardQuotasResetsView: View {
             }
         }
         .padding(.vertical, 6)
+    }
+
+    nonisolated static func resolvedDisplayedNewRatio(for event: QuotaResetEvent) -> Double {
+        event.kind == .scheduled ? 1.0 : event.newRemainingRatio
+    }
+
+    nonisolated static func observedRatioTooltip(for event: QuotaResetEvent, language: AppLanguage) -> String? {
+        guard event.kind == .scheduled, event.newRemainingRatio < 0.995 else { return nil }
+        return GQuotaL10n.format(
+            .dashboardResetObservedRemainingFormat,
+            language: language,
+            TokenFormatter.formatPercent(event.newRemainingRatio)
+        )
     }
 
     private func windowLabel(_ window: QuotaWindowKind) -> String {

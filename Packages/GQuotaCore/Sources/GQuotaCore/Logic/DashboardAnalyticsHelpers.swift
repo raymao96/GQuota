@@ -266,6 +266,142 @@ public enum WeeklyQuotaBurndownCalculator {
         return QuotaWindow.clamp(1.0 - (elapsed / totalDuration))
     }
 
+    /// Resolves the active 7-day weekly cycle `(cycleStart, cycleEnd)` for `service`.
+    /// An unexpected mid-cycle refill (e.g. a global bonus refill to 100%) never restarts the user's
+    /// personal 7-day cycle; if the live snapshot temporarily reports a pushed-out `resetAt` (such as
+    /// `now + 7d` while unconsumed at 100%), this anchors the cycle to the user's own scheduled
+    /// weekly reset (or pre-refill `expectedResetAt` / sample anchor) instead.
+    public static func resolveCycleBounds(
+        for service: PoolKind,
+        currentSnapshot: QuotaSnapshot,
+        quotaSamples: [QuotaHistorySample],
+        resetEvents: [QuotaResetEvent],
+        referenceDate: Date = Date()
+    ) -> (cycleStart: Date, cycleEnd: Date)? {
+        guard currentSnapshot.dataSource.isHealthy || currentSnapshot.dataSource == .stale else {
+            return nil
+        }
+        let snapshotCycleEnd = currentSnapshot.weekly.resetAt
+        guard snapshotCycleEnd > referenceDate else {
+            return nil
+        }
+
+        let tolerance = QuotaResetDetector.anchorUnchangedTolerance
+        let grace = QuotaResetDetector.weeklyCycleStartDetectionGrace
+
+        // 1. Prefer the user's own latest confirmed `.scheduled` `.weekly` reset for this service
+        //    when its 7-day cycle still covers `referenceDate`.
+        if let latestScheduled = resetEvents
+            .filter({
+                $0.service == service
+                    && $0.window == .weekly
+                    && $0.kind == .scheduled
+                    && $0.detectedAt <= referenceDate
+            })
+            .max(by: { lhs, rhs in
+                if lhs.detectedAt != rhs.detectedAt {
+                    return lhs.detectedAt < rhs.detectedAt
+                }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }) {
+            let detectedCycleEnd = latestScheduled.detectedAt.addingTimeInterval(QuotaWindow.weeklyDuration)
+            if detectedCycleEnd > referenceDate {
+                // If the live snapshot's `resetAt` has NOT been pushed past `detectedCycleEnd + tolerance`,
+                // trust the live snapshot directly and never fall through to Step 2 or let a coarse/drifted
+                // `expectedResetAt` pull the cycle backward (e.g. from 12/27–01/03 to 12/26–01/02).
+                if snapshotCycleEnd <= detectedCycleEnd.addingTimeInterval(tolerance) {
+                    return (
+                        cycleStart: snapshotCycleEnd.addingTimeInterval(-QuotaWindow.weeklyDuration),
+                        cycleEnd: snapshotCycleEnd
+                    )
+                }
+
+                let scheduledStart: Date = {
+                    if let expected = latestScheduled.expectedResetAt,
+                       latestScheduled.detectedAt >= expected.addingTimeInterval(-QuotaResetDetector.defaultExpectedTolerance),
+                       latestScheduled.detectedAt <= expected.addingTimeInterval(grace) {
+                        return expected
+                    }
+                    return latestScheduled.detectedAt
+                }()
+                let scheduledEnd = scheduledStart.addingTimeInterval(QuotaWindow.weeklyDuration)
+
+                // If an unexpected refill in this cycle captured the exact pre-refill `expectedResetAt`
+                // consistent with this cycle, prefer that exact server timestamp.
+                if let refinedEnd = resetEvents
+                    .filter({
+                        $0.service == service
+                            && $0.window == .weekly
+                            && $0.kind == .unexpected
+                            && $0.detectedAt > scheduledStart
+                            && $0.detectedAt <= referenceDate
+                    })
+                    .sorted(by: { $0.detectedAt > $1.detectedAt })
+                    .compactMap(\.expectedResetAt)
+                    .first(where: {
+                        $0 > referenceDate
+                            && $0 >= scheduledEnd.addingTimeInterval(-grace)
+                            && $0 <= detectedCycleEnd.addingTimeInterval(tolerance)
+                    }) {
+                    return (
+                        cycleStart: refinedEnd.addingTimeInterval(-QuotaWindow.weeklyDuration),
+                        cycleEnd: refinedEnd
+                    )
+                }
+                return (cycleStart: scheduledStart, cycleEnd: scheduledEnd)
+            }
+        }
+
+        // 2. Fallback when no prior `.scheduled` weekly reset was recorded yet (e.g. fresh install mid-cycle),
+        //    but a recent `.unexpected` weekly refill pushed `snapshotCycleEnd` past the pre-refill anchor.
+        if let latestUnexpected = resetEvents
+            .filter({
+                $0.service == service
+                    && $0.window == .weekly
+                    && $0.kind == .unexpected
+                    && $0.detectedAt <= referenceDate
+                    && referenceDate.timeIntervalSince($0.detectedAt) < QuotaWindow.weeklyDuration
+            })
+            .max(by: { lhs, rhs in
+                if lhs.detectedAt != rhs.detectedAt {
+                    return lhs.detectedAt < rhs.detectedAt
+                }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }) {
+            if let expectedEnd = latestUnexpected.expectedResetAt,
+               expectedEnd > referenceDate,
+               snapshotCycleEnd > expectedEnd.addingTimeInterval(tolerance) {
+                return (
+                    cycleStart: expectedEnd.addingTimeInterval(-QuotaWindow.weeklyDuration),
+                    cycleEnd: expectedEnd
+                )
+            }
+
+            if let preRefillResetAt = quotaSamples
+                .filter({
+                    $0.timestamp < latestUnexpected.detectedAt
+                        && referenceDate.timeIntervalSince($0.timestamp) < QuotaWindow.weeklyDuration
+                })
+                .sorted(by: { $0.timestamp > $1.timestamp })
+                .compactMap({ $0.resetAt(for: service, window: .weekly) })
+                .first(where: {
+                    $0 > referenceDate
+                        && snapshotCycleEnd > $0.addingTimeInterval(tolerance)
+                }) {
+                return (
+                    cycleStart: preRefillResetAt.addingTimeInterval(-QuotaWindow.weeklyDuration),
+                    cycleEnd: preRefillResetAt
+                )
+            }
+        }
+
+        // 3. Normal case: trust the live snapshot's `weekly.resetAt`.
+        return (
+            cycleStart: snapshotCycleEnd.addingTimeInterval(-QuotaWindow.weeklyDuration),
+            cycleEnd: snapshotCycleEnd
+        )
+    }
+
     /// Builds the burndown series for `service` in its current 7-day weekly cycle, or returns `nil`
     /// when unauthenticated, degraded (`.parseError`), or missing a valid future `resetAt`.
     public static func buildSeries(
@@ -275,15 +411,18 @@ public enum WeeklyQuotaBurndownCalculator {
         resetEvents: [QuotaResetEvent],
         referenceDate: Date = Date()
     ) -> WeeklyBurndownSeries? {
-        guard currentSnapshot.dataSource.isHealthy || currentSnapshot.dataSource == .stale else {
-            return nil
-        }
-        let cycleEnd = currentSnapshot.weekly.resetAt
-        guard cycleEnd > referenceDate else {
+        guard let bounds = resolveCycleBounds(
+            for: service,
+            currentSnapshot: currentSnapshot,
+            quotaSamples: quotaSamples,
+            resetEvents: resetEvents,
+            referenceDate: referenceDate
+        ) else {
             return nil
         }
 
-        let cycleStart = cycleEnd.addingTimeInterval(-QuotaWindow.weeklyDuration)
+        let cycleStart = bounds.cycleStart
+        let cycleEnd = bounds.cycleEnd
         let latestWeeklyResetAt = resetEvents
             .filter { event in
                 event.service == service

@@ -78,8 +78,14 @@ public enum QuotaResetDetector {
     public static let anchorUnchangedTolerance: TimeInterval = 3600
     /// Minimum remaining duration expected immediately after a genuine weekly reset (6.5 days).
     public static let weeklyMinimumCycleInterval: TimeInterval = 6.5 * 86_400
+    /// Grace window after a weekly cycle start during which a delayed first observation
+    /// (e.g. after sleep or polling delay) is still treated as a scheduled cycle reset (12 hours).
+    public static let weeklyCycleStartDetectionGrace: TimeInterval = 12 * 3600
     /// Minimum remaining duration expected immediately after a genuine 5-hour reset (4.5 hours).
     public static let fiveHourMinimumCycleInterval: TimeInterval = 4.5 * 3600
+    /// Cooldown window within which repeated `.unexpected` `.weekly` refill detections for the same
+    /// service (e.g. transient cache/API bounce right after a global refill) are collapsed into the earliest event (4 hours).
+    public static let unexpectedWeeklyDeduplicationInterval: TimeInterval = 4 * 3600
 
     public static func detectResets(
         previous: QuotaHistorySample?,
@@ -134,8 +140,9 @@ public enum QuotaResetDetector {
                     return remaining > expectedTolerance && remaining < minimumRemainingCycle
                 }()
 
-                // Layer 3: weekly historical guard — previous scheduled weekly reset was < 6.5 days ago
-                // and current.resetAt has not rolled to a new 7-day cycle.
+                // Layer 3: weekly historical guard — previous scheduled weekly reset was < 6.5 days ago.
+                // A mid-cycle refill (< 6.5 days into a user's personal 7-day cycle) is always unexpected,
+                // even if the upstream API temporarily reports `resetAt ≈ now + 7d` while unconsumed at 100%.
                 let withinRecentWeeklyCycle: Bool = {
                     guard window == .weekly else { return false }
                     guard let lastScheduledWeekly = recentResetEvents
@@ -149,11 +156,7 @@ public enum QuotaResetDetector {
                         return false
                     }
                     let sinceLast = current.timestamp.timeIntervalSince(lastScheduledWeekly.detectedAt)
-                    guard sinceLast < weeklyMinimumCycleInterval else { return false }
-                    if let currResetAt = currentResetAt {
-                        return currResetAt.timeIntervalSince(current.timestamp) < weeklyMinimumCycleInterval
-                    }
-                    return true
+                    return sinceLast < weeklyMinimumCycleInterval
                 }()
 
                 let kind: QuotaResetEventKind
@@ -190,8 +193,9 @@ public enum QuotaResetDetector {
         return events
     }
 
-    /// Idempotently reconciles historical `.weekly` reset events that were previously misclassified
-    /// as `.scheduled` during mid-cycle refills, preserving original `id`, `detectedAt`, and ratios.
+    /// Idempotently and bidirectionally reconciles historical `.weekly` reset events,
+    /// correcting both misclassified `.scheduled` mid-cycle refills and delayed-polling
+    /// `.unexpected` false positives, while preserving original `id`, `detectedAt`, and ratios.
     public static func reconcileHistoricalWeeklyEvents(
         _ events: [QuotaResetEvent],
         currentBundle: QuotaSnapshotBundle? = nil,
@@ -208,11 +212,21 @@ public enum QuotaResetDetector {
         }
 
         var lastConfirmedScheduledWeekly: [PoolKind: Date] = [:]
+        var lastConfirmedUnexpectedWeekly: [PoolKind: Date] = [:]
         var reconciled: [QuotaResetEvent] = []
         reconciled.reserveCapacity(chronological.count)
 
+        func appendUnexpectedIfNotDuplicate(_ event: QuotaResetEvent) {
+            if let prevUnexpected = lastConfirmedUnexpectedWeekly[event.service],
+               event.detectedAt.timeIntervalSince(prevUnexpected) < unexpectedWeeklyDeduplicationInterval {
+                return
+            }
+            lastConfirmedUnexpectedWeekly[event.service] = event.detectedAt
+            reconciled.append(event)
+        }
+
         for event in chronological {
-            guard event.window == .weekly && event.kind == .scheduled else {
+            guard event.window == .weekly else {
                 reconciled.append(event)
                 continue
             }
@@ -227,31 +241,77 @@ public enum QuotaResetDetector {
                 return event.detectedAt.timeIntervalSince(prev) < weeklyMinimumCycleInterval
             }()
 
-            let isMidCurrentCycle: Bool = {
-                guard let bundle = currentBundle else { return false }
+            let cycleClassification: (inStartGrace: Bool, isMidCycle: Bool) = {
+                guard let bundle = currentBundle else { return (false, false) }
                 let snapshot = bundle.snapshot(for: event.service)
-                guard snapshot.dataSource.isHealthy || snapshot.dataSource == .stale else { return false }
+                guard snapshot.dataSource.isHealthy || snapshot.dataSource == .stale else { return (false, false) }
                 let cycleEnd = snapshot.weekly.resetAt
-                guard cycleEnd > referenceDate else { return false }
+                guard cycleEnd > referenceDate else { return (false, false) }
                 let cycleStart = cycleEnd.addingTimeInterval(-QuotaWindow.weeklyDuration)
-                return event.detectedAt > cycleStart.addingTimeInterval(anchorUnchangedTolerance)
+                let inStartGrace = event.detectedAt >= cycleStart.addingTimeInterval(-expectedTolerance)
+                    && event.detectedAt <= cycleStart.addingTimeInterval(weeklyCycleStartDetectionGrace)
+                if inStartGrace {
+                    let hasEarlierScheduledInCurrentCycle: Bool = {
+                        guard let prev = lastConfirmedScheduledWeekly[event.service] else { return false }
+                        return prev >= cycleStart.addingTimeInterval(-expectedTolerance)
+                            && prev < cycleEnd.addingTimeInterval(-anchorUnchangedTolerance)
+                    }()
+                    return (true, hasEarlierScheduledInCurrentCycle)
+                }
+                let isMidCycle = event.detectedAt > cycleStart.addingTimeInterval(weeklyCycleStartDetectionGrace)
                     && event.detectedAt < cycleEnd.addingTimeInterval(-anchorUnchangedTolerance)
+                return (false, isMidCycle)
             }()
 
-            if isBeforeExpectedReset || isTooSoonAfterPreviousScheduled || isMidCurrentCycle {
-                reconciled.append(QuotaResetEvent(
-                    id: event.id,
-                    service: event.service,
-                    window: event.window,
-                    detectedAt: event.detectedAt,
-                    previousRemainingRatio: event.previousRemainingRatio,
-                    newRemainingRatio: event.newRemainingRatio,
-                    expectedResetAt: event.expectedResetAt,
-                    kind: .unexpected
-                ))
+            let isMidCurrentCycle = cycleClassification.isMidCycle
+
+            if event.kind == .scheduled {
+                if isBeforeExpectedReset || isTooSoonAfterPreviousScheduled || isMidCurrentCycle {
+                    appendUnexpectedIfNotDuplicate(QuotaResetEvent(
+                        id: event.id,
+                        service: event.service,
+                        window: event.window,
+                        detectedAt: event.detectedAt,
+                        previousRemainingRatio: event.previousRemainingRatio,
+                        newRemainingRatio: event.newRemainingRatio,
+                        expectedResetAt: event.expectedResetAt,
+                        kind: .unexpected
+                    ))
+                } else {
+                    lastConfirmedScheduledWeekly[event.service] = event.detectedAt
+                    reconciled.append(event)
+                }
             } else {
-                lastConfirmedScheduledWeekly[event.service] = event.detectedAt
-                reconciled.append(event)
+                let hasPassedExpectedReset: Bool = {
+                    guard let expected = event.expectedResetAt else { return false }
+                    return event.detectedAt >= expected.addingTimeInterval(-expectedTolerance)
+                }()
+                let isFullCycleAfterPreviousScheduled: Bool = {
+                    guard let prev = lastConfirmedScheduledWeekly[event.service] else { return false }
+                    return event.detectedAt.timeIntervalSince(prev) >= weeklyMinimumCycleInterval
+                }()
+                let hasPositiveEvidence = hasPassedExpectedReset
+                    || isFullCycleAfterPreviousScheduled
+                    || cycleClassification.inStartGrace
+
+                if !isBeforeExpectedReset
+                    && !isTooSoonAfterPreviousScheduled
+                    && !isMidCurrentCycle
+                    && hasPositiveEvidence {
+                    lastConfirmedScheduledWeekly[event.service] = event.detectedAt
+                    reconciled.append(QuotaResetEvent(
+                        id: event.id,
+                        service: event.service,
+                        window: event.window,
+                        detectedAt: event.detectedAt,
+                        previousRemainingRatio: event.previousRemainingRatio,
+                        newRemainingRatio: event.newRemainingRatio,
+                        expectedResetAt: event.expectedResetAt,
+                        kind: .scheduled
+                    ))
+                } else {
+                    appendUnexpectedIfNotDuplicate(event)
+                }
             }
         }
 

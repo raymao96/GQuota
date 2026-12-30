@@ -228,6 +228,7 @@
 "dashboard.resets.estimated_cycle_start" = "推算週期起點";
 "dashboard.resets.window_5h" = "5 小時";
 "dashboard.resets.window_week" = "本週";
+"dashboard.resets.observed_remaining_format" = "偵測時已消耗部分額度，實際觀測剩餘 %@";
 
 "dashboard.sessions.search_placeholder" = "搜尋標題、專案、模型或工作階段";
 "dashboard.sessions.sort_recent" = "最新";

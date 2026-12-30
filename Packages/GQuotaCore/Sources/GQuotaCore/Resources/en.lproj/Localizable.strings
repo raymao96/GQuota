@@ -228,6 +228,7 @@
 "dashboard.resets.estimated_cycle_start" = "Estimated cycle start";
 "dashboard.resets.window_5h" = "5H";
 "dashboard.resets.window_week" = "Week";
+"dashboard.resets.observed_remaining_format" = "Some quota was already used when detected; observed remaining: %@";
 
 "dashboard.sessions.search_placeholder" = "Search title, project, model, or session";
 "dashboard.sessions.sort_recent" = "Latest";
