@@ -2386,4 +2386,242 @@ final class DashboardAnalyticsTests: XCTestCase {
         XCTAssertEqual(gDriveFallbackCS.url.standardizedFileURL, emptyCloudStorage.standardizedFileURL)
         XCTAssertFalse(gDriveFallbackCS.detected)
     }
+
+    func testDelayedWeeklyResetReconciliationAndBidirectionalCorrection() {
+        let iso = ISO8601DateFormatter()
+        let dec20 = iso.date(from: "2026-12-20T10:09:00+08:00")!
+        let dec20Expected = iso.date(from: "2026-12-20T08:30:00+08:00")!
+        let dec25 = iso.date(from: "2026-12-25T08:16:00+08:00")!
+        let dec27Expected = iso.date(from: "2026-12-27T08:30:00+08:00")!
+        let dec27 = iso.date(from: "2026-12-27T10:02:00+08:00")!
+        let dec27SecondInGrace = iso.date(from: "2026-12-27T14:00:00+08:00")!
+        let dec29MidCycle = iso.date(from: "2026-12-29T10:00:00+08:00")!
+        let jan03CycleEnd = iso.date(from: "2027-01-03T08:30:00+08:00")!
+        let now = iso.date(from: "2026-12-30T14:54:00+08:00")!
+
+        let bundle = QuotaSnapshotBundle(
+            gemini: QuotaSnapshot(
+                service: .gemini,
+                fiveHour: QuotaWindow(remainingRatio: 0.9, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.72, resetAt: jan03CycleEnd, windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .localCache,
+                syncedAt: now,
+                sourceDevice: "Mac"
+            ),
+            antigravity: .unauthenticated(service: .antigravity, now: now, device: "Mac"),
+            isSignedIn: true,
+            updatedAt: now
+        )
+
+        let id20 = UUID()
+        let id25 = UUID()
+        let id27 = UUID()
+        let id27Dup = UUID()
+        let id29 = UUID()
+
+        let input: [QuotaResetEvent] = [
+            QuotaResetEvent(
+                id: id20,
+                service: .gemini,
+                window: .weekly,
+                detectedAt: dec20,
+                previousRemainingRatio: 0.25,
+                newRemainingRatio: 1.0,
+                expectedResetAt: dec20Expected,
+                kind: .scheduled
+            ),
+            QuotaResetEvent(
+                id: id25,
+                service: .gemini,
+                window: .weekly,
+                detectedAt: dec25,
+                previousRemainingRatio: 0.43,
+                newRemainingRatio: 1.0,
+                expectedResetAt: dec27Expected,
+                kind: .scheduled // Intentionally misclassified to verify downgrade remains enforced
+            ),
+            QuotaResetEvent(
+                id: id27,
+                service: .gemini,
+                window: .weekly,
+                detectedAt: dec27,
+                previousRemainingRatio: 0.78,
+                newRemainingRatio: 0.97,
+                expectedResetAt: dec27Expected,
+                kind: .unexpected // Previously misclassified false positive
+            ),
+            QuotaResetEvent(
+                id: id27Dup,
+                service: .gemini,
+                window: .weekly,
+                detectedAt: dec27SecondInGrace,
+                previousRemainingRatio: 0.50,
+                newRemainingRatio: 1.0,
+                expectedResetAt: nil,
+                kind: .unexpected
+            ),
+            QuotaResetEvent(
+                id: id29,
+                service: .gemini,
+                window: .weekly,
+                detectedAt: dec29MidCycle,
+                previousRemainingRatio: 0.40,
+                newRemainingRatio: 1.0,
+                expectedResetAt: nil,
+                kind: .scheduled
+            )
+        ]
+
+        let reconciled = QuotaResetDetector.reconcileHistoricalWeeklyEvents(
+            input,
+            currentBundle: bundle,
+            referenceDate: now
+        )
+        let byID = Dictionary(uniqueKeysWithValues: reconciled.map { ($0.id, $0) })
+
+        XCTAssertEqual(byID[id20]?.kind, .scheduled)
+        XCTAssertEqual(byID[id25]?.kind, .unexpected)
+        XCTAssertEqual(byID[id27]?.kind, .scheduled)
+        XCTAssertEqual(byID[id27]?.detectedAt, dec27)
+        XCTAssertEqual(byID[id27]?.previousRemainingRatio, 0.78)
+        XCTAssertEqual(byID[id27]?.newRemainingRatio, 0.97)
+        XCTAssertEqual(byID[id27]?.expectedResetAt, dec27Expected)
+        XCTAssertEqual(byID[id27Dup]?.kind, .unexpected)
+        XCTAssertEqual(byID[id29]?.kind, .unexpected)
+
+        // Idempotency check
+        let reconciledAgain = QuotaResetDetector.reconcileHistoricalWeeklyEvents(
+            reconciled,
+            currentBundle: bundle,
+            referenceDate: now
+        )
+        XCTAssertEqual(reconciledAgain, reconciled)
+    }
+
+    func testCloudFolderSyncMergeReconcilesRemoteMisclassifiedDelayedWeeklyReset() {
+        let iso = ISO8601DateFormatter()
+        let dec20 = iso.date(from: "2026-12-20T10:09:00+08:00")!
+        let dec25 = iso.date(from: "2026-12-25T08:16:00+08:00")!
+        let dec27Expected = iso.date(from: "2026-12-27T08:30:00+08:00")!
+        let dec27 = iso.date(from: "2026-12-27T10:02:00+08:00")!
+        let jan03CycleEnd = iso.date(from: "2027-01-03T08:30:00+08:00")!
+        let now = iso.date(from: "2026-12-30T14:54:00+08:00")!
+
+        let bundle = QuotaSnapshotBundle(
+            gemini: QuotaSnapshot(
+                service: .gemini,
+                fiveHour: QuotaWindow(remainingRatio: 0.9, resetAt: now.addingTimeInterval(3600), windowDuration: QuotaWindow.fiveHourDuration),
+                weekly: QuotaWindow(remainingRatio: 0.72, resetAt: jan03CycleEnd, windowDuration: QuotaWindow.weeklyDuration),
+                dataSource: .localCache,
+                syncedAt: now,
+                sourceDevice: "Mac"
+            ),
+            antigravity: .unauthenticated(service: .antigravity, now: now, device: "Mac"),
+            isSignedIn: true,
+            updatedAt: now
+        )
+
+        let localPayload = CloudSyncPayload(
+            updatedAt: now,
+            resetEvents: [
+                QuotaResetEvent(
+                    service: .gemini,
+                    window: .weekly,
+                    detectedAt: dec20,
+                    previousRemainingRatio: 0.25,
+                    newRemainingRatio: 1.0,
+                    expectedResetAt: nil,
+                    kind: .scheduled
+                ),
+                QuotaResetEvent(
+                    service: .gemini,
+                    window: .weekly,
+                    detectedAt: dec27,
+                    previousRemainingRatio: 0.78,
+                    newRemainingRatio: 0.97,
+                    expectedResetAt: nil,
+                    kind: .scheduled
+                )
+            ]
+        )
+
+        let remotePayload = CloudSyncPayload(
+            updatedAt: now.addingTimeInterval(-3600),
+            resetEvents: [
+                QuotaResetEvent(
+                    service: .gemini,
+                    window: .weekly,
+                    detectedAt: dec25,
+                    previousRemainingRatio: 0.43,
+                    newRemainingRatio: 1.0,
+                    expectedResetAt: dec27Expected,
+                    kind: .unexpected
+                ),
+                QuotaResetEvent(
+                    service: .gemini,
+                    window: .weekly,
+                    detectedAt: dec27,
+                    previousRemainingRatio: 0.78,
+                    newRemainingRatio: 0.97,
+                    expectedResetAt: dec27Expected,
+                    kind: .unexpected
+                )
+            ]
+        )
+
+        let merged = CloudFolderSyncManager.merge(
+            local: localPayload,
+            remote: remotePayload,
+            currentBundle: bundle,
+            referenceDate: now
+        )
+
+        let event20 = merged.resetEvents.first { $0.detectedAt == dec20 }
+        let event25 = merged.resetEvents.first { $0.detectedAt == dec25 }
+        let event27 = merged.resetEvents.first { $0.detectedAt == dec27 }
+
+        XCTAssertEqual(event20?.kind, .scheduled)
+        XCTAssertEqual(event25?.kind, .unexpected)
+        XCTAssertEqual(event27?.kind, .scheduled)
+        XCTAssertEqual(event27?.expectedResetAt, dec27Expected)
+    }
+
+    func testResetTimelineDisplayRatioAndObservedTooltip() {
+        let now = Date()
+        let scheduledPartial = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: now,
+            previousRemainingRatio: 0.78,
+            newRemainingRatio: 0.97,
+            kind: .scheduled
+        )
+        XCTAssertEqual(DashboardQuotasResetsView.resolvedDisplayedNewRatio(for: scheduledPartial), 1.0)
+        XCTAssertEqual(
+            DashboardQuotasResetsView.observedRatioTooltip(for: scheduledPartial, language: .zhHant),
+            "偵測時已消耗部分額度，實際觀測剩餘 97%"
+        )
+
+        let scheduledFull = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: now,
+            previousRemainingRatio: 0.20,
+            newRemainingRatio: 1.0,
+            kind: .scheduled
+        )
+        XCTAssertEqual(DashboardQuotasResetsView.resolvedDisplayedNewRatio(for: scheduledFull), 1.0)
+        XCTAssertNil(DashboardQuotasResetsView.observedRatioTooltip(for: scheduledFull, language: .zhHant))
+
+        let unexpectedPartial = QuotaResetEvent(
+            service: .gemini,
+            window: .weekly,
+            detectedAt: now,
+            previousRemainingRatio: 0.43,
+            newRemainingRatio: 0.97,
+            kind: .unexpected
+        )
+        XCTAssertEqual(DashboardQuotasResetsView.resolvedDisplayedNewRatio(for: unexpectedPartial), 0.97)
+        XCTAssertNil(DashboardQuotasResetsView.observedRatioTooltip(for: unexpectedPartial, language: .zhHant))
+    }
 }

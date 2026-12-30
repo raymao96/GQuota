@@ -176,6 +176,18 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(GQuotaL10n.string(.dashboardResetEstimatedCycleStart, language: .en), "Estimated cycle start")
         XCTAssertEqual(GQuotaL10n.string(.dashboardResetEstimatedCycleStart, language: .zhHant), "推算週期起點")
         XCTAssertEqual(GQuotaL10n.string(.dashboardResetEstimatedCycleStart, language: .zhHans), "推算周期起点")
+        XCTAssertEqual(
+            GQuotaL10n.format(.dashboardResetObservedRemainingFormat, language: .en, "97%"),
+            "Some quota was already used when detected; observed remaining: 97%"
+        )
+        XCTAssertEqual(
+            GQuotaL10n.format(.dashboardResetObservedRemainingFormat, language: .zhHant, "97%"),
+            "偵測時已消耗部分額度，實際觀測剩餘 97%"
+        )
+        XCTAssertEqual(
+            GQuotaL10n.format(.dashboardResetObservedRemainingFormat, language: .zhHans, "97%"),
+            "检测时已消耗部分额度，实际观测剩余 97%"
+        )
 
         XCTAssertEqual(GQuotaL10n.string(.dashboardNavOverview, language: .zhHant), "即時概況")
         XCTAssertEqual(GQuotaL10n.string(.dashboardNavOverview, language: .zhHans), "实时概况")

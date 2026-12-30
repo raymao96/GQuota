@@ -881,10 +881,13 @@ public struct DashboardQuotasResetsView: View {
 
             switch entry {
             case .recorded(let event):
-                Text("\(TokenFormatter.formatPercent(event.previousRemainingRatio)) → \(TokenFormatter.formatPercent(event.newRemainingRatio))")
+                let displayedNewRatio = Self.resolvedDisplayedNewRatio(for: event)
+                let observedTooltip = Self.observedRatioTooltip(for: event, language: lang)
+                Text("\(TokenFormatter.formatPercent(event.previousRemainingRatio)) → \(TokenFormatter.formatPercent(displayedNewRatio))")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
+                    .help(observedTooltip ?? "")
 
                 if event.kind == .scheduled {
                     SubtleMetadataTag(
@@ -906,6 +909,19 @@ public struct DashboardQuotasResetsView: View {
             }
         }
         .padding(.vertical, 6)
+    }
+
+    nonisolated static func resolvedDisplayedNewRatio(for event: QuotaResetEvent) -> Double {
+        event.kind == .scheduled ? 1.0 : event.newRemainingRatio
+    }
+
+    nonisolated static func observedRatioTooltip(for event: QuotaResetEvent, language: AppLanguage) -> String? {
+        guard event.kind == .scheduled, event.newRemainingRatio < 0.995 else { return nil }
+        return GQuotaL10n.format(
+            .dashboardResetObservedRemainingFormat,
+            language: language,
+            TokenFormatter.formatPercent(event.newRemainingRatio)
+        )
     }
 
     private func windowLabel(_ window: QuotaWindowKind) -> String {

@@ -378,17 +378,22 @@ public final class CloudFolderSyncManager: @unchecked Sendable {
                     && existing.window == candidate.window
                     && abs(existing.detectedAt.timeIntervalSince(candidate.detectedAt)) <= 300
             }) {
-                // Prefer `.unexpected` over `.scheduled` if either copy identified/reconciled it as an early refill.
-                if combined[existingIndex].kind == .scheduled && candidate.kind == .unexpected {
+                // Preserve any non-nil `expectedResetAt` during deduplication and let
+                // bidirectional `reconcileHistoricalWeeklyEvents` decide the final `kind`.
+                let existing = combined[existingIndex]
+                let mergedExpectedResetAt = existing.expectedResetAt ?? candidate.expectedResetAt
+                let preferredKind: QuotaResetEventKind =
+                    (existing.kind == .unexpected || candidate.kind == .unexpected) ? .unexpected : .scheduled
+                if existing.expectedResetAt != mergedExpectedResetAt || existing.kind != preferredKind {
                     combined[existingIndex] = QuotaResetEvent(
-                        id: combined[existingIndex].id,
-                        service: combined[existingIndex].service,
-                        window: combined[existingIndex].window,
-                        detectedAt: combined[existingIndex].detectedAt,
-                        previousRemainingRatio: combined[existingIndex].previousRemainingRatio,
-                        newRemainingRatio: combined[existingIndex].newRemainingRatio,
-                        expectedResetAt: combined[existingIndex].expectedResetAt ?? candidate.expectedResetAt,
-                        kind: .unexpected
+                        id: existing.id,
+                        service: existing.service,
+                        window: existing.window,
+                        detectedAt: existing.detectedAt,
+                        previousRemainingRatio: existing.previousRemainingRatio,
+                        newRemainingRatio: existing.newRemainingRatio,
+                        expectedResetAt: mergedExpectedResetAt,
+                        kind: preferredKind
                     )
                 }
             } else {
