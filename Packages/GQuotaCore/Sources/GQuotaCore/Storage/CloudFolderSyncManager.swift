@@ -47,7 +47,12 @@ public final class CloudFolderSyncManager: @unchecked Sendable {
     private let userDefaults: UserDefaults
     private let lock = NSLock()
     private var activeSecurityScopedURL: URL?
+    private var didStartSecurityScope = false
     private var lastAutoSyncAt: Date?
+
+    private static var isSandboxed: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    }
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
@@ -67,17 +72,29 @@ public final class CloudFolderSyncManager: @unchecked Sendable {
         userDefaults.object(forKey: Self.lastSyncDateDefaultsKey) as? Date
     }
 
-    /// Saves a Security-Scoped Bookmark for the user-selected cloud sync folder.
+    /// Saves a bookmark for the user-selected cloud sync folder (using security scope when sandboxed).
     public func saveFolderBookmark(for url: URL) throws {
-        let data = try url.bookmarkData(
-            options: [.withSecurityScope],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
+        let data: Data
+        if Self.isSandboxed {
+            data = try url.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } else {
+            data = try url.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        }
         userDefaults.set(data, forKey: Self.bookmarkDefaultsKey)
         lock.withLock {
-            activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             activeSecurityScopedURL = nil
+            didStartSecurityScope = false
             lastAutoSyncAt = nil
         }
     }
@@ -87,13 +104,16 @@ public final class CloudFolderSyncManager: @unchecked Sendable {
         userDefaults.removeObject(forKey: Self.bookmarkDefaultsKey)
         userDefaults.removeObject(forKey: Self.lastSyncDateDefaultsKey)
         lock.withLock {
-            activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             activeSecurityScopedURL = nil
+            didStartSecurityScope = false
             lastAutoSyncAt = nil
         }
     }
 
-    /// Resolves the saved Security-Scoped Bookmark URL and starts security-scoped access if needed.
+    /// Resolves the saved bookmark URL and starts security-scoped access when sandboxed.
     public func resolveAuthorizedFolderURL() -> URL? {
         guard let bookmarkData = userDefaults.data(forKey: Self.bookmarkDefaultsKey) else {
             return nil
@@ -102,17 +122,52 @@ public final class CloudFolderSyncManager: @unchecked Sendable {
             return existing
         }
         var isStale = false
-        guard let url = try? URL(
+        let resolvedURL: URL?
+        let startedScope: Bool
+
+        if Self.isSandboxed {
+            if let url = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ), url.startAccessingSecurityScopedResource() {
+                resolvedURL = url
+                startedScope = true
+            } else {
+                resolvedURL = nil
+                startedScope = false
+            }
+        } else if let url = try? URL(
+            resolvingBookmarkData: bookmarkData,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) {
+            resolvedURL = url
+            startedScope = false
+        } else if let url = try? URL(
             resolvingBookmarkData: bookmarkData,
             options: [.withSecurityScope],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
-        ), url.startAccessingSecurityScopedResource() else {
+        ) {
+            startedScope = url.startAccessingSecurityScopedResource()
+            resolvedURL = url
+        } else {
+            resolvedURL = nil
+            startedScope = false
+        }
+
+        guard let url = resolvedURL else {
             return nil
         }
         lock.withLock {
-            activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             activeSecurityScopedURL = url
+            didStartSecurityScope = startedScope
         }
         return url
     }
@@ -545,8 +600,11 @@ public final class CloudFolderSyncManager: @unchecked Sendable {
 
     private func stopAccessingCurrentFolder() {
         lock.withLock {
-            activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             activeSecurityScopedURL = nil
+            didStartSecurityScope = false
         }
     }
 }

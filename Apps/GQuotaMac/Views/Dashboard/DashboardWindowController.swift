@@ -52,12 +52,14 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         }
         ensureWindow()
         guard let window else { return }
-        window.minSize = Self.minimumSize
+        enforceMinimumSize(on: window)
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // AppKit / SwiftUI NavigationSplitView resets window.minSize to (0, 0) during makeKeyAndOrderFront.
+        enforceMinimumSize(on: window)
     }
 
     func closeForTesting() {
@@ -109,8 +111,38 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
             win.setFrame(frame, display: false)
         }
         win.setFrameAutosaveName(Self.frameAutosaveName)
+        enforceMinimumSize(on: win)
 
         self.window = win
+    }
+
+    private func enforceMinimumSize(on window: NSWindow) {
+        let target = Self.minimumSize
+        guard window.minSize != target else { return }
+
+        window.minSize = target
+        let actual = window.minSize
+        // AppKit adds the legacy titlebar height offset (+24 pt on macOS 15) when setting `minSize`
+        // on a `.fullSizeContentView` + unified toolbar window hosting `NavigationSplitView`.
+        // Compensate dynamically from the observed delta instead of hardcoding a constant.
+        if actual != target {
+            let deltaWidth = actual.width - target.width
+            let deltaHeight = actual.height - target.height
+            if deltaWidth >= 0, deltaHeight >= 0 {
+                window.minSize = NSSize(
+                    width: max(0, target.width - deltaWidth),
+                    height: max(0, target.height - deltaHeight)
+                )
+                // If AppKit applies any remaining non-linear offset, windowWillResize clamps interactive resizing.
+            }
+        }
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        NSSize(
+            width: max(Self.minimumSize.width, frameSize.width),
+            height: max(Self.minimumSize.height, frameSize.height)
+        )
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

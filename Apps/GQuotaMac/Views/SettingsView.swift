@@ -48,17 +48,20 @@ struct DashboardSettingsView: View {
     @State private var copiedDiagnostics = false
     @State private var showingClearHistoryConfirmation = false
     @State private var showingDisableCloudSyncConfirmation = false
+    @State private var viewportHeight: CGFloat = 738
 
     init(
         viewModel: QuotaAppViewModel,
         updater: AppUpdaterController,
         launchAtLogin: LaunchAtLoginController? = nil,
+        initialViewportHeight: CGFloat = 738,
         onOpenSignIn: @escaping () -> Void,
         onSignOut: @escaping () -> Void
     ) {
         self.viewModel = viewModel
         self.updater = updater
         self._launchAtLogin = ObservedObject(wrappedValue: launchAtLogin ?? .shared)
+        self._viewportHeight = State(initialValue: initialViewportHeight)
         self.onOpenSignIn = onOpenSignIn
         self.onSignOut = onSignOut
     }
@@ -72,40 +75,53 @@ struct DashboardSettingsView: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let metrics = SettingsLayoutMetrics.forViewportHeight(proxy.size.height)
-            DashboardScrollContainer {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: metrics.cardSpacing) {
-                        menuBarDisplayCard
-                        if isLocalMode {
-                            localTokenStatsCard
-                            cloudFolderSyncCard
-                        } else {
-                            autoRefreshCard
-                        }
-                        diagnosticsCard
+        let metrics = SettingsLayoutMetrics.forViewportHeight(viewportHeight, isLocalMode: isLocalMode)
+        DashboardScrollContainer {
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: metrics.cardSpacing) {
+                    menuBarDisplayCard
+                    if isLocalMode {
+                        localTokenStatsCard(metrics: metrics)
+                        cloudFolderSyncCard
+                    } else {
+                        autoRefreshCard
                     }
-                    .frame(maxWidth: .infinity, alignment: .top)
-
-                    VStack(alignment: .leading, spacing: metrics.cardSpacing) {
-                        googleAccountCard
-                        if !isLocalMode {
-                            subscriptionCard
-                            localTokenStatsCard
-                        }
-                        if updater.isSupported {
-                            softwareUpdateCard
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .top)
+                    diagnosticsCard(metrics: metrics)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, metrics.outerVerticalPadding)
-                .frame(maxWidth: 1120, minHeight: proxy.size.height, alignment: .topLeading)
-                .environment(\.settingsLayoutMetrics, metrics)
+                .frame(maxWidth: .infinity, alignment: .top)
+
+                VStack(alignment: .leading, spacing: metrics.rightColumnCardSpacing) {
+                    googleAccountCard
+                    if !isLocalMode {
+                        subscriptionCard
+                        localTokenStatsCard(metrics: metrics)
+                    }
+                    if updater.isSupported {
+                        softwareUpdateCard
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
             }
+            .padding(.horizontal, DashboardLayout.pagePadding)
+            .padding(.vertical, metrics.outerVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .environment(\.settingsLayoutMetrics, metrics)
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        if proxy.size.height > 100 {
+                            viewportHeight = proxy.size.height
+                        }
+                    }
+                    .onChange(of: proxy.size.height) { _, newHeight in
+                        if newHeight > 100 {
+                            viewportHeight = newHeight
+                        }
+                    }
+            }
+        )
         .alert(
             GQuotaL10n.string(.settingsClearLocalHistoryConfirmTitle, language: lang),
             isPresented: $showingClearHistoryConfirmation
@@ -131,12 +147,13 @@ struct DashboardSettingsView: View {
     }
 
     private var menuBarDisplayCard: some View {
-        SettingsBentoCard(title: GQuotaL10n.string(isLocalMode ? .settingsSectionGeneralAppearance : .settingsSectionMenuBarDisplay, language: lang)) {
+        let metrics = SettingsLayoutMetrics.forViewportHeight(viewportHeight, isLocalMode: isLocalMode)
+        return SettingsBentoCard(title: GQuotaL10n.string(isLocalMode ? .settingsSectionGeneralAppearance : .settingsSectionMenuBarDisplay, language: lang)) {
             if !isLocalMode {
                 SettingsRow {
                     HStack(spacing: 12) {
                         Text(GQuotaL10n.string(.settingsSparkRingSource, language: lang))
-                            .font(.system(size: 13))
+                            .font(.system(size: metrics.rowLabelFontSize))
                         Spacer(minLength: 12)
                         Picker("", selection: Binding(
                             get: { viewModel.bundle.preferences.menuBarFocus },
@@ -155,7 +172,7 @@ struct DashboardSettingsView: View {
                 SettingsRow {
                     HStack(spacing: 12) {
                         Text(GQuotaL10n.string(.settingsShowMenuBarPercentage, language: lang))
-                            .font(.system(size: 13))
+                            .font(.system(size: metrics.rowLabelFontSize))
                         Spacer(minLength: 12)
                         Toggle("", isOn: Binding(
                             get: { viewModel.bundle.preferences.showMenuBarPercentage },
@@ -170,7 +187,7 @@ struct DashboardSettingsView: View {
             SettingsRow {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.string(.settingsKeepInDock, language: lang))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                     Spacer(minLength: 12)
                     Toggle("", isOn: Binding(
                         get: { viewModel.bundle.preferences.showInDock },
@@ -189,7 +206,7 @@ struct DashboardSettingsView: View {
                 SettingsRow {
                     HStack(spacing: 12) {
                         Text(GQuotaL10n.string(.settingsDisplayMode, language: lang))
-                            .font(.system(size: 13))
+                            .font(.system(size: metrics.rowLabelFontSize))
                         Spacer(minLength: 12)
                         Picker("", selection: Binding(
                             get: { viewModel.bundle.preferences.displayMode },
@@ -208,7 +225,7 @@ struct DashboardSettingsView: View {
                 SettingsRow {
                     HStack(spacing: 12) {
                         Text(GQuotaL10n.string(.settingsWidgetStyle, language: lang))
-                            .font(.system(size: 13))
+                            .font(.system(size: metrics.rowLabelFontSize))
                         Spacer(minLength: 12)
                         Picker("", selection: Binding(
                             get: { viewModel.bundle.preferences.style },
@@ -228,7 +245,7 @@ struct DashboardSettingsView: View {
             SettingsRow {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.string(.settingsTheme, language: lang))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                     Spacer(minLength: 12)
                     Picker("", selection: Binding(
                         get: { viewModel.bundle.preferences.theme },
@@ -251,11 +268,12 @@ struct DashboardSettingsView: View {
     }
 
     private var autoRefreshCard: some View {
-        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionAutoRefresh, language: lang)) {
+        let metrics = SettingsLayoutMetrics.forViewportHeight(viewportHeight, isLocalMode: isLocalMode)
+        return SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionAutoRefresh, language: lang)) {
             SettingsRow {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.format(.settingsBackgroundIntervalFormat, language: lang, Int(viewModel.backgroundIntervalMinutes)))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                         .monospacedDigit()
                     Spacer(minLength: 12)
                     Slider(value: $viewModel.backgroundIntervalMinutes, in: 5...60, step: 5)
@@ -266,7 +284,7 @@ struct DashboardSettingsView: View {
             SettingsRow {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.string(.settingsNotifyUnexpectedReset, language: lang))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                     Spacer(minLength: 12)
                     Toggle("", isOn: Binding(
                         get: { viewModel.bundle.preferences.notifyOnUnexpectedReset },
@@ -300,33 +318,58 @@ struct DashboardSettingsView: View {
         }
     }
 
-    private var diagnosticsCard: some View {
+    private func diagnosticsCard(metrics: SettingsLayoutMetrics) -> some View {
         SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionDiagnostics, language: lang)) {
             SettingsRow(showDivider: false) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(GQuotaL10n.string(
-                        isLocalMode ? .settingsLocalDiagnosticsDescription : .settingsDiagnosticsDescription,
-                        language: lang
-                    ))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if isLocalMode {
+                    VStack(alignment: .leading, spacing: metrics.sectionItemSpacing) {
+                        Text(GQuotaL10n.string(.settingsLocalDiagnosticsDescription, language: lang))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 10) {
-                        Spacer()
-                        Button(GQuotaL10n.string(.settingsExportDiagnosticsBundle, language: lang)) {
-                            exportDiagnosticsBundle()
+                        HStack(spacing: 10) {
+                            Spacer()
+                            Button(GQuotaL10n.string(.settingsExportDiagnosticsBundle, language: lang)) {
+                                exportDiagnosticsBundle()
+                            }
+                            .fixedSize()
+
+                            Button(copiedDiagnostics
+                                ? GQuotaL10n.string(.settingsCopied, language: lang)
+                                : GQuotaL10n.string(.settingsCopyRedactedStructure, language: lang)) {
+                                let report = viewModel.buildRedactedDiagnosticReport()
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(report, forType: .string)
+                                copiedDiagnostics = true
+                            }
+                            .fixedSize()
                         }
-                        .fixedSize()
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(GQuotaL10n.string(.settingsDiagnosticsDescription, language: lang))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Button(copiedDiagnostics
-                            ? GQuotaL10n.string(.settingsCopied, language: lang)
-                            : GQuotaL10n.string(.settingsCopyRedactedStructure, language: lang)) {
-                            let report = viewModel.buildRedactedDiagnosticReport()
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(report, forType: .string)
-                            copiedDiagnostics = true
+                        HStack(spacing: 8) {
+                            Button(GQuotaL10n.string(.settingsExportDiagnosticsBundle, language: lang)) {
+                                exportDiagnosticsBundle()
+                            }
+                            .fixedSize()
+
+                            Button(copiedDiagnostics
+                                ? GQuotaL10n.string(.settingsCopied, language: lang)
+                                : GQuotaL10n.string(.settingsCopyRedactedStructure, language: lang)) {
+                                let report = viewModel.buildRedactedDiagnosticReport()
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(report, forType: .string)
+                                copiedDiagnostics = true
+                            }
+                            .fixedSize()
                         }
                         .fixedSize()
                     }
@@ -336,7 +379,8 @@ struct DashboardSettingsView: View {
     }
 
     private var googleAccountCard: some View {
-        SettingsBentoCard(
+        let metrics = SettingsLayoutMetrics.forViewportHeight(viewportHeight, isLocalMode: isLocalMode)
+        return SettingsBentoCard(
             title: GQuotaL10n.string(.settingsSectionGoogleAccount, language: lang)
         ) {
             SettingsRow(showDivider: viewModel.bundle.isSignedIn) {
@@ -345,7 +389,7 @@ struct DashboardSettingsView: View {
                         Text(viewModel.bundle.isSignedIn
                             ? GQuotaL10n.string(.settingsSignedInTitle, language: lang)
                             : GQuotaL10n.string(.settingsLocalModeStatusTitle, language: lang))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: metrics.rowLabelFontSize, weight: .semibold))
                         Text(GQuotaL10n.string(
                             viewModel.bundle.isSignedIn ? .settingsCookiesLocalOnly : .settingsLocalModeSignInPrompt,
                             language: lang
@@ -376,7 +420,7 @@ struct DashboardSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 12) {
                             Text(GQuotaL10n.string(.settingsSyncCloudQuotas, language: lang))
-                                .font(.system(size: 13))
+                                .font(.system(size: metrics.rowLabelFontSize))
                             Spacer(minLength: 12)
                             Toggle("", isOn: Binding(
                                 get: { viewModel.bundle.preferences.syncCloudQuotas },
@@ -425,13 +469,13 @@ struct DashboardSettingsView: View {
         }
     }
 
-    private var localTokenStatsCard: some View {
+    private func localTokenStatsCard(metrics: SettingsLayoutMetrics) -> some View {
         SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionLocalTokenStats, language: lang)) {
             if !isLocalMode {
                 SettingsRow {
                     HStack(spacing: 12) {
                         Text(GQuotaL10n.string(.popoverShowLocalTokens, language: lang))
-                            .font(.system(size: 13))
+                            .font(.system(size: metrics.rowLabelFontSize))
                         Spacer(minLength: 12)
                         Toggle("", isOn: Binding(
                             get: { viewModel.bundle.preferences.showLocalTokens },
@@ -447,7 +491,7 @@ struct DashboardSettingsView: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(GQuotaL10n.string(.settingsLocalAgyDirectory, language: lang))
-                            .font(.subheadline.weight(.medium))
+                            .font(.system(size: metrics.rowLabelFontSize, weight: .medium))
                         Text(GQuotaL10n.string(.settingsLocalAgyDirectorySubtitle, language: lang))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -480,7 +524,7 @@ struct DashboardSettingsView: View {
             }
 
             SettingsRow(showDivider: false) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: metrics.sectionItemSpacing) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(GQuotaL10n.format(.settingsPricingVersionFormat, language: lang, viewModel.pricingCatalogStatus.version))
                             .font(.caption)
@@ -517,11 +561,12 @@ struct DashboardSettingsView: View {
     }
 
     private var softwareUpdateCard: some View {
-        SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: lang)) {
+        let metrics = SettingsLayoutMetrics.forViewportHeight(viewportHeight, isLocalMode: isLocalMode)
+        return SettingsBentoCard(title: GQuotaL10n.string(.settingsSectionSoftwareUpdate, language: lang)) {
             SettingsRow {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.string(.settingsAutoCheckUpdates, language: lang))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                     Spacer(minLength: 12)
                     Toggle("", isOn: Binding(
                         get: { updater.automaticallyChecksForUpdates },
@@ -536,7 +581,7 @@ struct DashboardSettingsView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(GQuotaL10n.string(.settingsCurrentVersion, language: lang))
-                            .font(.system(size: 13))
+                            .font(.system(size: metrics.rowLabelFontSize))
                         Text(updater.currentVersionDisplay)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1159,6 +1204,7 @@ private struct DockIconPickerRow: View {
     @ObservedObject var viewModel: QuotaAppViewModel
     let language: AppLanguage
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.settingsLayoutMetrics) private var metrics
     @State private var hoveredStyle: DockIconStyle?
 
     private var selectedStyle: DockIconStyle {
@@ -1166,10 +1212,10 @@ private struct DockIconPickerRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: metrics.sectionItemSpacing) {
             HStack(spacing: 12) {
                 Text(GQuotaL10n.string(.settingsDockIcon, language: language))
-                    .font(.system(size: 13))
+                    .font(.system(size: metrics.rowLabelFontSize))
                 Spacer(minLength: 12)
                 Text(selectedStyle.label(for: language))
                     .font(.system(size: 12, weight: .medium))
@@ -1183,13 +1229,13 @@ private struct DockIconPickerRow: View {
                     Button {
                         viewModel.setDockIconStyle(style)
                     } label: {
-                        VStack(spacing: 4) {
+                        VStack(spacing: 3) {
                             Image(style.assetName)
                                 .resizable()
                                 .interpolation(.high)
                                 .antialiased(true)
                                 .aspectRatio(1, contentMode: .fit)
-                                .frame(width: 42, height: 42)
+                                .frame(width: metrics.dockIconSize, height: metrics.dockIconSize)
                                 .padding(3)
                                 .background(
                                     RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -1235,12 +1281,13 @@ private struct DockIconPickerRow: View {
 private struct LaunchAtLoginSettingsRow: View {
     @ObservedObject var launchAtLogin: LaunchAtLoginController
     let language: AppLanguage
+    @Environment(\.settingsLayoutMetrics) private var metrics
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Text(GQuotaL10n.string(.settingsLaunchAtLogin, language: language))
-                    .font(.system(size: 13))
+                    .font(.system(size: metrics.rowLabelFontSize))
                 Spacer(minLength: 12)
                 Toggle("", isOn: Binding(
                     get: { launchAtLogin.isEnabled },
@@ -1287,6 +1334,7 @@ private struct SettingsPoolStatusRow: View {
 
     @Environment(\.gquotaLanguage) private var explicitLanguage
     @Environment(\.locale) private var environmentLocale
+    @Environment(\.settingsLayoutMetrics) private var metrics
 
     private var lang: AppLanguage {
         GQuotaL10n.resolveViewLanguage(explicitLanguage: explicitLanguage, environmentLocale: environmentLocale)
@@ -1301,7 +1349,7 @@ private struct SettingsPoolStatusRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: metrics.rowLabelFontSize, weight: .medium))
                 Text(friendlyError ?? endpointHint)
                     .font(.caption)
                     .foregroundStyle(friendlyError != nil ? (snapshot.dataSource == .stale ? .orange : .red) : .secondary)
@@ -1332,39 +1380,83 @@ private struct SettingsPoolStatusRow: View {
 
 private struct SettingsLayoutMetrics: Sendable {
     let cardSpacing: CGFloat
+    let rightColumnCardSpacing: CGFloat
     let outerVerticalPadding: CGFloat
     let cardTitleTop: CGFloat
     let cardTitleBottom: CGFloat
     let rowVerticalPadding: CGFloat
+    let dockIconSize: CGFloat
+    let sectionItemSpacing: CGFloat
+    let cardTitleFontSize: CGFloat
+    let rowLabelFontSize: CGFloat
 
     static let standard = SettingsLayoutMetrics(
-        cardSpacing: 14,
+        cardSpacing: 16,
+        rightColumnCardSpacing: 16,
         outerVerticalPadding: 18,
         cardTitleTop: 13,
-        cardTitleBottom: 7,
-        rowVerticalPadding: 8.5
+        cardTitleBottom: 7.5,
+        rowVerticalPadding: 9.5,
+        dockIconSize: 44,
+        sectionItemSpacing: 10,
+        cardTitleFontSize: 14,
+        rowLabelFontSize: 13
     )
 
-    static func forViewportHeight(_ height: CGFloat) -> SettingsLayoutMetrics {
-        if height >= 730 {
-            return .standard
-        } else if height >= 650 {
-            return SettingsLayoutMetrics(
-                cardSpacing: 11,
-                outerVerticalPadding: 14,
-                cardTitleTop: 11,
-                cardTitleBottom: 6,
-                rowVerticalPadding: 7.5
-            )
-        } else {
-            return SettingsLayoutMetrics(
-                cardSpacing: 9,
-                outerVerticalPadding: 10,
-                cardTitleTop: 9,
-                cardTitleBottom: 5,
-                rowVerticalPadding: 6
-            )
+    private static func lerp(_ start: CGFloat, _ end: CGFloat, t: CGFloat) -> CGFloat {
+        start + (end - start) * t
+    }
+
+    private static func clampedProgress(for value: CGFloat, from minValue: CGFloat, to maxValue: CGFloat) -> CGFloat {
+        guard maxValue > minValue else { return 0 }
+        return min(max((value - minValue) / (maxValue - minValue), 0), 1)
+    }
+
+    static func forViewportHeight(_ height: CGFloat, isLocalMode: Bool = true) -> SettingsLayoutMetrics {
+        if !isLocalMode {
+            if height <= 738 {
+                let t = clampedProgress(for: height, from: 630, to: 738)
+                return SettingsLayoutMetrics(
+                    cardSpacing: lerp(9.5, 12.5, t: t),
+                    rightColumnCardSpacing: lerp(10, 14.5, t: t),
+                    outerVerticalPadding: lerp(9.5, 13, t: t),
+                    cardTitleTop: lerp(9, 11.5, t: t),
+                    cardTitleBottom: lerp(4.5, 6.0, t: t),
+                    rowVerticalPadding: lerp(5.5, 7.5, t: t),
+                    dockIconSize: lerp(34, 39, t: t),
+                    sectionItemSpacing: lerp(6, 7.5, t: t),
+                    cardTitleFontSize: lerp(13.5, 14.0, t: t),
+                    rowLabelFontSize: lerp(13.0, 13.5, t: t)
+                )
+            } else {
+                let t = clampedProgress(for: height, from: 738, to: 860)
+                return SettingsLayoutMetrics(
+                    cardSpacing: lerp(12.5, 16, t: t),
+                    rightColumnCardSpacing: lerp(14.5, 19, t: t),
+                    outerVerticalPadding: lerp(13, 18, t: t),
+                    cardTitleTop: lerp(11.5, 13.5, t: t),
+                    cardTitleBottom: lerp(6.0, 7.5, t: t),
+                    rowVerticalPadding: lerp(7.5, 9.5, t: t),
+                    dockIconSize: lerp(39, 44, t: t),
+                    sectionItemSpacing: lerp(7.5, 10, t: t),
+                    cardTitleFontSize: 14.0,
+                    rowLabelFontSize: 13.5
+                )
+            }
         }
+        let t = clampedProgress(for: height, from: 640, to: 780)
+        return SettingsLayoutMetrics(
+            cardSpacing: lerp(11, 16, t: t),
+            rightColumnCardSpacing: lerp(11, 16, t: t),
+            outerVerticalPadding: lerp(10, 18, t: t),
+            cardTitleTop: lerp(10, 13, t: t),
+            cardTitleBottom: lerp(5, 7.5, t: t),
+            rowVerticalPadding: lerp(6.5, 9.5, t: t),
+            dockIconSize: lerp(36, 44, t: t),
+            sectionItemSpacing: lerp(6, 10, t: t),
+            cardTitleFontSize: 14.0,
+            rowLabelFontSize: lerp(13.0, 13.5, t: t)
+        )
     }
 }
 
@@ -1396,7 +1488,7 @@ private struct SettingsBentoCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: metrics.cardTitleFontSize, weight: .semibold, design: .rounded))
                     .foregroundStyle(AuroraPalette.primaryText(for: colorScheme))
                 if let badge, !badge.isEmpty {
                     Text(badge)
@@ -1494,6 +1586,7 @@ private struct SettingsSectionCard<Content: View>: View {
 private struct SubscriptionPlanSettingsRows: View {
     @ObservedObject var viewModel: QuotaAppViewModel
     let language: AppLanguage
+    @Environment(\.settingsLayoutMetrics) private var metrics
 
     var body: some View {
         let prefs = viewModel.bundle.preferences
@@ -1503,7 +1596,7 @@ private struct SubscriptionPlanSettingsRows: View {
             HStack(spacing: 12) {
                 HStack(spacing: 6) {
                     Text(GQuotaL10n.string(.settingsCurrentPlan, language: language))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                     if prefs.subscriptionPlanSource == .automatic {
@@ -1550,7 +1643,7 @@ private struct SubscriptionPlanSettingsRows: View {
             SettingsRow(showDivider: false) {
                 HStack(spacing: 12) {
                     Text(GQuotaL10n.string(.settingsCustomMonthlyFee, language: language))
-                        .font(.system(size: 13))
+                        .font(.system(size: metrics.rowLabelFontSize))
                     Spacer(minLength: 12)
                     Text("US$")
                         .font(.system(size: 12.5, weight: .medium, design: .rounded))
@@ -1578,6 +1671,7 @@ private struct CloudFolderSyncSettingsRow: View {
     let language: AppLanguage
     var showTitle: Bool = true
     var onRequestDisable: () -> Void
+    @Environment(\.settingsLayoutMetrics) private var metrics
 
     private static let timestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -1586,7 +1680,7 @@ private struct CloudFolderSyncSettingsRow: View {
     }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: metrics.sectionItemSpacing) {
             if viewModel.isCloudFolderSyncEnabled {
                 let statusTint = viewModel.cloudSyncErrorMessage == nil
                     ? AuroraPalette.statusTint(for: .accountSession)
@@ -1596,7 +1690,7 @@ private struct CloudFolderSyncSettingsRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if showTitle {
                             Text(GQuotaL10n.string(.settingsCloudBackupTitle, language: language))
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: metrics.rowLabelFontSize, weight: .medium))
                         }
 
                         Group {
@@ -1658,7 +1752,7 @@ private struct CloudFolderSyncSettingsRow: View {
             } else {
                 if showTitle {
                     Text(GQuotaL10n.string(.settingsCloudBackupTitle, language: language))
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: metrics.rowLabelFontSize, weight: .medium))
                 }
 
                 Text(GQuotaL10n.string(.settingsCloudBackupDescription, language: language))

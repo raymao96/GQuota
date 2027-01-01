@@ -75,31 +75,38 @@ public struct DashboardOverviewView: View {
             referenceDate: data.referenceDate
         )
 
-        DashboardScrollContainer {
-            VStack(spacing: 10) {
-                // Row 1: Three equal-height Bento cards
-                HStack(alignment: .top, spacing: 10) {
-                    apiEquivalentBentoCard(breakEvenSummary: breakEvenSummary)
-                    tokensAndCacheBentoCard
-                    if isLocalMode {
-                        localWorkloadBentoCard
-                    } else {
-                        quotaGlanceBentoCard
+        GeometryReader { viewport in
+            DashboardScrollContainer {
+                DashboardAdaptiveBentoLayout(
+                    spacing: 10,
+                    minTotalHeight: max(0, viewport.size.height - DashboardLayout.pagePadding * 2),
+                    flexibleIndex: 1,
+                    maxFlexibleHeight: 360
+                ) {
+                    // Row 1: Three equal-height Bento cards
+                    HStack(alignment: .top, spacing: 10) {
+                        apiEquivalentBentoCard(breakEvenSummary: breakEvenSummary)
+                        tokensAndCacheBentoCard
+                        if isLocalMode {
+                            localWorkloadBentoCard
+                        } else {
+                            quotaGlanceBentoCard
+                        }
                     }
-                }
-                .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                // Row 2: Full-width Swift Charts trend card
-                trendChartBentoCard(breakEvenSummary: breakEvenSummary)
+                    // Row 2: Full-width Swift Charts trend card (expands to fill available viewport height)
+                    trendChartBentoCard(breakEvenSummary: breakEvenSummary)
 
-                // Row 3: Two equal-width Bento cards
-                HStack(alignment: .top, spacing: 10) {
-                    costBreakdownCard
-                    activityAndResetsCard
+                    // Row 3: Two equal-width Bento cards
+                    HStack(alignment: .top, spacing: 10) {
+                        costBreakdownCard
+                        activityAndResetsCard
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(DashboardLayout.pagePadding)
             }
-            .padding(10)
         }
         .onChange(of: data.bundle.isSignedIn) { _, signedIn in
             if !signedIn {
@@ -705,7 +712,9 @@ public struct DashboardOverviewView: View {
                     monthlyBreakEvenChart(summary: breakEvenSummary)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -897,7 +906,11 @@ public struct DashboardOverviewView: View {
                         }
                 }
             }
-            .frame(height: isShowingSignInBanner ? 96 : 126)
+            .frame(
+                minHeight: isShowingSignInBanner ? 96 : 126,
+                idealHeight: isShowingSignInBanner ? 96 : 126,
+                maxHeight: .infinity
+            )
         }
     }
 
@@ -1067,7 +1080,7 @@ public struct DashboardOverviewView: View {
                         }
                 }
             }
-            .frame(height: 126)
+            .frame(minHeight: 126, idealHeight: 126, maxHeight: .infinity)
         }
     }
 
@@ -1178,7 +1191,8 @@ public struct DashboardOverviewView: View {
                     referenceDate: data.referenceDate,
                     language: lang,
                     resetMarkers: resetMarkers,
-                    showResetLegend: false
+                    showResetLegend: false,
+                    maxCellSize: 22
                 )
 
                 Divider()
@@ -1458,7 +1472,7 @@ public struct DashboardOverviewView: View {
         Text(GQuotaL10n.string(.dashboardNoData, language: lang))
             .font(.system(size: 12.5))
             .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-            .frame(maxWidth: .infinity, minHeight: 140, alignment: .center)
+            .frame(maxWidth: .infinity, minHeight: 140, idealHeight: 140, maxHeight: .infinity, alignment: .center)
     }
 
     private var compactAuthPlaceholder: some View {
@@ -1485,7 +1499,7 @@ public struct DashboardOverviewView: View {
             .buttonStyle(.borderedProminent)
             .tint(DashboardPalette.antigravityTeal)
         }
-        .frame(maxWidth: .infinity, minHeight: 140, alignment: .center)
+        .frame(maxWidth: .infinity, minHeight: 140, idealHeight: 140, maxHeight: .infinity, alignment: .center)
     }
 
     private func legendDot(label: String, color: Color) -> some View {

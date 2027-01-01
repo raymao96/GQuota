@@ -83,23 +83,35 @@ public struct DashboardMonthlyView: View {
     }
 
     public var body: some View {
-        DashboardScrollContainer {
-            VStack(spacing: 14) {
+        GeometryReader { viewport in
+            DashboardScrollContainer {
                 if !data.hasAuthorizedLocalDirectory && data.monthlyBuckets.isEmpty {
-                    LocalDirectoryAuthBanner(language: lang, onAuthorize: onAuthorizeDirectory)
-                } else if data.monthlyBuckets.isEmpty {
-                    DashboardBentoCard(padding: 24) {
-                        Text(GQuotaL10n.string(.dashboardNoData, language: lang))
-                            .font(.system(size: 13))
-                            .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
-                            .frame(maxWidth: .infinity, minHeight: 140)
+                    VStack(spacing: 14) {
+                        LocalDirectoryAuthBanner(language: lang, onAuthorize: onAuthorizeDirectory)
                     }
+                    .padding(DashboardLayout.pagePadding)
+                } else if data.monthlyBuckets.isEmpty {
+                    VStack(spacing: 14) {
+                        DashboardBentoCard(padding: 24) {
+                            Text(GQuotaL10n.string(.dashboardNoData, language: lang))
+                                .font(.system(size: 13))
+                                .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
+                                .frame(maxWidth: .infinity, minHeight: 140)
+                        }
+                    }
+                    .padding(DashboardLayout.pagePadding)
                 } else {
                     let slots = Self.twelveMonthSlots(from: data.monthlyBuckets, referenceDate: data.referenceDate)
                     let slotLabelMap = Dictionary(uniqueKeysWithValues: slots.map { ($0.monthKey, $0.shortLabel) })
                     let hoveredSlot = hoveredMonthKey.flatMap { key in slots.first { $0.monthKey == key } }
                     let maxCost = max(1.0, slots.map(\.estimatedCostUSD).max() ?? 1.0)
 
+                    DashboardAdaptiveBentoLayout(
+                        spacing: 14,
+                        minTotalHeight: max(0, viewport.size.height - DashboardLayout.pagePadding * 2),
+                        flexibleIndex: 0,
+                        maxFlexibleHeight: 360
+                    ) {
                     DashboardBentoCard(padding: 16) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(GQuotaL10n.string(.dashboardMonthlyTrendTitle, language: lang))
@@ -220,9 +232,11 @@ public struct DashboardMonthlyView: View {
                                         }
                                 }
                             }
-                            .frame(height: 200)
+                            .frame(minHeight: 200, idealHeight: 200, maxHeight: .infinity)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     DashboardBentoCard(padding: 16) {
                         VStack(alignment: .leading, spacing: 10) {
@@ -241,9 +255,10 @@ public struct DashboardMonthlyView: View {
                             }
                         }
                     }
+                    }
+                    .padding(DashboardLayout.pagePadding)
                 }
             }
-            .padding(20)
         }
     }
 

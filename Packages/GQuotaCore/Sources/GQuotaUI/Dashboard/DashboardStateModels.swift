@@ -256,6 +256,10 @@ public extension EnvironmentValues {
     }
 }
 
+public enum DashboardLayout {
+    public static let pagePadding: CGFloat = 16
+}
+
 /// Wraps content in `ScrollView` for live macOS windows while allowing direct top-aligned rendering in `ImageRenderer`.
 public struct DashboardScrollContainer<Content: View>: View {
     @Environment(\.dashboardScrollEnabled) private var scrollEnabled
@@ -280,6 +284,63 @@ public struct DashboardScrollContainer<Content: View>: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
+        }
+    }
+}
+
+/// Vertical Bento layout that keeps fixed cards at their natural compact height and lets one
+/// designated chart card (`flexibleIndex`) expand to absorb remaining viewport height (up to
+/// `maxFlexibleHeight`), eliminating awkward bottom gaps without distorting proportions on
+/// ultra-tall windows while preserving vertical scrolling on shorter windows.
+public struct DashboardAdaptiveBentoLayout: Layout {
+    public let spacing: CGFloat
+    public let minTotalHeight: CGFloat
+    public let flexibleIndex: Int
+    public let maxFlexibleHeight: CGFloat
+
+    public init(
+        spacing: CGFloat = 10,
+        minTotalHeight: CGFloat,
+        flexibleIndex: Int,
+        maxFlexibleHeight: CGFloat = 360
+    ) {
+        self.spacing = spacing
+        self.minTotalHeight = minTotalHeight
+        self.flexibleIndex = flexibleIndex
+        self.maxFlexibleHeight = maxFlexibleHeight
+    }
+
+    private func resolvedHeights(width: CGFloat, subviews: Subviews) -> [CGFloat] {
+        var heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        guard !heights.isEmpty else { return [] }
+        let totalSpacing = spacing * CGFloat(max(0, heights.count - 1))
+        let naturalTotal = heights.reduce(0, +) + totalSpacing
+        let extra = max(0, minTotalHeight - naturalTotal)
+        if extra > 0, heights.indices.contains(flexibleIndex) {
+            let current = heights[flexibleIndex]
+            heights[flexibleIndex] = max(current, min(maxFlexibleHeight, current + extra))
+        }
+        return heights
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 900
+        let heights = resolvedHeights(width: width, subviews: subviews)
+        let totalSpacing = spacing * CGFloat(max(0, heights.count - 1))
+        return CGSize(width: width, height: heights.reduce(0, +) + totalSpacing)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let heights = resolvedHeights(width: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for (idx, view) in subviews.enumerated() {
+            let h = heights[idx]
+            view.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: h)
+            )
+            y += h + spacing
         }
     }
 }
@@ -501,6 +562,7 @@ public struct ActivityHeatmapGridView: View {
     public var selectedDateKey: String?
     public var resetMarkers: [String: [HeatmapResetMarker]]
     public var showResetLegend: Bool
+    public var maxCellSize: CGFloat
     public var onSelectDate: ((DailyUsageBucket?) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -523,6 +585,7 @@ public struct ActivityHeatmapGridView: View {
         selectedDateKey: String? = nil,
         resetMarkers: [String: [HeatmapResetMarker]] = [:],
         showResetLegend: Bool = false,
+        maxCellSize: CGFloat = 18,
         onSelectDate: ((DailyUsageBucket?) -> Void)? = nil
     ) {
         self.dailyBuckets = dailyBuckets
@@ -532,6 +595,7 @@ public struct ActivityHeatmapGridView: View {
         self.selectedDateKey = selectedDateKey
         self.resetMarkers = resetMarkers
         self.showResetLegend = showResetLegend
+        self.maxCellSize = max(6, maxCellSize)
         self.onSelectDate = onSelectDate
     }
 
@@ -543,7 +607,6 @@ public struct ActivityHeatmapGridView: View {
         let spacing: CGFloat = 3
         let monthHeaderHeight: CGFloat = 13
         let monthHeaderGap: CGFloat = 4
-        let maxCellSize: CGFloat = 18
 
         VStack(alignment: .leading, spacing: 4) {
             // Unified matrix layout guarantees month headers and 7xN day cells share identical column geometry.

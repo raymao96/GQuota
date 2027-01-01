@@ -2545,6 +2545,97 @@ final class GQuotaMacAppTests: XCTestCase {
         )
     }
 
+    func testDashboardSettingsViewSignedInCloudModeFitsDefaultViewport() throws {
+        XCTAssertEqual(DashboardLayout.pagePadding, 16)
+
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let vm = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+        let now = Date()
+        vm.applyBundleForTesting(
+            QuotaSnapshotBundle(
+                gemini: makeHealthyGeminiOutcome(now: now).snapshot,
+                antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
+                preferences: WidgetPreferences(
+                    style: .bars,
+                    theme: .system,
+                    displayMode: .remaining,
+                    showLocalTokens: true,
+                    syncCloudQuotas: true
+                ),
+                isSignedIn: true,
+                isGeminiSignedIn: true,
+                isAntigravitySignedIn: true,
+                updatedAt: now
+            )
+        )
+
+        let updater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
+        let launchAtLogin = LaunchAtLoginController(
+            manager: MockLaunchAtLoginManager(initialStatus: .enabled),
+            observeAppActivation: false
+        )
+
+        let settingsHosting = NSHostingView(
+            rootView: DashboardSettingsView(
+                viewModel: vm,
+                updater: updater,
+                launchAtLogin: launchAtLogin,
+                initialViewportHeight: 738,
+                onOpenSignIn: {},
+                onSignOut: {}
+            )
+            .frame(width: 960)
+            .environment(\.dashboardScrollEnabled, false)
+            .environment(\.gquotaLanguage, .zhHant)
+        )
+        settingsHosting.layoutSubtreeIfNeeded()
+        let defaultHeight = settingsHosting.fittingSize.height
+        XCTAssertLessThanOrEqual(
+            defaultHeight,
+            738,
+            "DashboardSettingsView (signed-in cloud mode) must fit inside default 1180x790 window content height (<=738pt) without vertical scrollbar"
+        )
+        XCTAssertGreaterThanOrEqual(
+            defaultHeight,
+            675,
+            "DashboardSettingsView (signed-in cloud mode) should fill default 1180x790 viewport (>=675pt) without excessive bottom whitespace"
+        )
+
+        let tallHosting = NSHostingView(
+            rootView: DashboardSettingsView(
+                viewModel: vm,
+                updater: updater,
+                launchAtLogin: launchAtLogin,
+                initialViewportHeight: 820,
+                onOpenSignIn: {},
+                onSignOut: {}
+            )
+            .frame(width: 960)
+            .environment(\.dashboardScrollEnabled, false)
+            .environment(\.gquotaLanguage, .zhHant)
+        )
+        tallHosting.layoutSubtreeIfNeeded()
+        let tallHeight = tallHosting.fittingSize.height
+        XCTAssertGreaterThan(
+            tallHeight,
+            defaultHeight,
+            "DashboardSettingsView height should scale up smoothly at taller viewport (820pt)"
+        )
+        XCTAssertLessThanOrEqual(
+            tallHeight,
+            820,
+            "DashboardSettingsView (signed-in cloud mode) must fit inside taller 820pt viewport without vertical scrollbar"
+        )
+    }
+
     func testShowInDockPreferencePersistenceAndAppDelegateLifecycle() throws {
         // 1. Default showInDock is true; launch opens Dashboard automatically, reopens on Dock click, and toggling persists
         let tempDir1 = try makeTempDir()

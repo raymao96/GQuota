@@ -59,37 +59,50 @@ public struct DashboardQuotasResetsView: View {
         )
         let mode = Self.layoutMode(for: data)
 
-        DashboardScrollContainer {
-            VStack(alignment: .leading, spacing: 10) {
+        GeometryReader { viewport in
+            DashboardScrollContainer {
                 switch mode {
                 case .loading:
-                    loadingStateBanner
-                    if !timelineEntries.isEmpty {
-                        resetTimelineCard(entries: timelineEntries, showEmptyPlaceholder: false)
+                    VStack(alignment: .leading, spacing: 10) {
+                        loadingStateBanner
+                        if !timelineEntries.isEmpty {
+                            resetTimelineCard(entries: timelineEntries, showEmptyPlaceholder: false)
+                        }
                     }
+                    .padding(DashboardLayout.pagePadding)
 
                 case .offlineEmpty:
-                    offlineEmptyBanner
-                    if !timelineEntries.isEmpty {
-                        resetTimelineCard(entries: timelineEntries, showEmptyPlaceholder: false)
+                    VStack(alignment: .leading, spacing: 10) {
+                        offlineEmptyBanner
+                        if !timelineEntries.isEmpty {
+                            resetTimelineCard(entries: timelineEntries, showEmptyPlaceholder: false)
+                        }
+                        if hasLocalTokenSummaryData {
+                            localTokenSummaryCard
+                        }
                     }
-                    if hasLocalTokenSummaryData {
-                        localTokenSummaryCard
-                    }
+                    .padding(DashboardLayout.pagePadding)
 
                 case .quotaCards:
-                    HStack(alignment: .top, spacing: 12) {
-                        detailedQuotaCard(data.bundle.gemini)
-                        detailedQuotaCard(data.bundle.antigravity)
+                    DashboardAdaptiveBentoLayout(
+                        spacing: 10,
+                        minTotalHeight: max(0, viewport.size.height - DashboardLayout.pagePadding * 2),
+                        flexibleIndex: 1,
+                        maxFlexibleHeight: 360
+                    ) {
+                        HStack(alignment: .top, spacing: 12) {
+                            detailedQuotaCard(data.bundle.gemini)
+                            detailedQuotaCard(data.bundle.antigravity)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        weeklyBurndownCard
+
+                        resetTimelineCard(entries: timelineEntries, showEmptyPlaceholder: true)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    weeklyBurndownCard
-
-                    resetTimelineCard(entries: timelineEntries, showEmptyPlaceholder: true)
+                    .padding(DashboardLayout.pagePadding)
                 }
             }
-            .padding(16)
         }
         .onAppear {
             selectAvailableBurndownServiceIfNeeded()
@@ -344,7 +357,9 @@ public struct DashboardQuotasResetsView: View {
                     burndownUnavailablePlaceholder(snapshot: selectedSnapshot)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: selectedBurndownService) { _, _ in
             hoveredPoint = nil
         }
@@ -563,7 +578,7 @@ public struct DashboardQuotasResetsView: View {
                     }
             }
         }
-        .frame(height: 168)
+        .frame(minHeight: 168, idealHeight: 168, maxHeight: .infinity)
         .padding(.top, 16)
     }
 
@@ -615,7 +630,7 @@ public struct DashboardQuotasResetsView: View {
                     .foregroundStyle(AuroraPalette.secondaryText(for: colorScheme))
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 72, alignment: .center)
+        .frame(maxWidth: .infinity, minHeight: 72, idealHeight: 72, maxHeight: .infinity, alignment: .center)
     }
 
     private func legendLineItem(label: String, color: Color, dashed: Bool) -> some View {

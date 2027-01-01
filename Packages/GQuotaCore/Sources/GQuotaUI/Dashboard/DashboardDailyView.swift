@@ -94,7 +94,7 @@ public struct DashboardDailyView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(DashboardLayout.pagePadding)
         }
     }
 
