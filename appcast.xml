@@ -8,10 +8,10 @@
     <item>
       <title>Version 2.3.2 (v2.3.2)</title>
       <link>https://github.com/raymao96/GQuota/releases/tag/v2.3.2</link>
-      <sparkle:version>16</sparkle:version>
+      <sparkle:version>17</sparkle:version>
       <sparkle:shortVersionString>2.3.2</sparkle:shortVersionString>
-      <pubDate>Fri, 01 Jan 2027 14:57:42 +0000</pubDate>
-      <enclosure url="https://github.com/raymao96/GQuota/releases/download/v2.3.2/GQuota-v2.3.2-macOS.zip" sparkle:edSignature="Z1mcxrstCA2cYmgNzCZXfB05Hl4HaFJnrMh3b8GKST/Qq+m9I3x3KUuExUGSDQ1cCgzdRjDW/TxS3cqHFN++AA==" length="12250295" type="application/octet-stream" />
+      <pubDate>Fri, 01 Jan 2027 16:07:06 +0000</pubDate>
+      <enclosure url="https://github.com/raymao96/GQuota/releases/download/v2.3.2/GQuota-v2.3.2-macOS.zip" sparkle:edSignature="H37T7Q46JRVXROadAmDiYdY+VlIT/3+enumxgFE+Ks5D0pgV6xYc4RYiCt7cAQ+oYP6VZlIWnwpsIXqoaKPcDw==" length="12250327" type="application/octet-stream" />
     </item>
     <item>
       <title>Version 2.3.1 (v2.3.1)</title>
