@@ -85,7 +85,7 @@ public struct DashboardModelsView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(DashboardLayout.pagePadding)
         }
     }
 

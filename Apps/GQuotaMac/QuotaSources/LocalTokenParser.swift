@@ -12,6 +12,7 @@ public final class LocalTokenParser: @unchecked Sendable {
     private var debounceWorkItem: DispatchWorkItem?
     private let lock = NSLock()
     private var securityScopedURL: URL?
+    private var didStartSecurityScope = false
     private let incrementalScanner = LocalArchiveIncrementalScanner()
 
     public init() {}
@@ -19,9 +20,16 @@ public final class LocalTokenParser: @unchecked Sendable {
     deinit {
         stopWatching()
         lock.withLock {
-            securityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                securityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             securityScopedURL = nil
+            didStartSecurityScope = false
         }
+    }
+
+    private static var isSandboxed: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
     }
 
     /// Returns the user's real home directory path (via POSIX `getpwuid`) rather than the App Sandbox container.
@@ -47,17 +55,52 @@ public final class LocalTokenParser: @unchecked Sendable {
             return existing
         }
         var isStale = false
-        guard let url = try? URL(
+        let resolvedURL: URL?
+        let startedScope: Bool
+
+        if Self.isSandboxed {
+            if let url = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ), url.startAccessingSecurityScopedResource() {
+                resolvedURL = url
+                startedScope = true
+            } else {
+                resolvedURL = nil
+                startedScope = false
+            }
+        } else if let url = try? URL(
+            resolvingBookmarkData: bookmarkData,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) {
+            resolvedURL = url
+            startedScope = false
+        } else if let url = try? URL(
             resolvingBookmarkData: bookmarkData,
             options: [.withSecurityScope],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
-        ), url.startAccessingSecurityScopedResource() else {
+        ) {
+            startedScope = url.startAccessingSecurityScopedResource()
+            resolvedURL = url
+        } else {
+            resolvedURL = nil
+            startedScope = false
+        }
+
+        guard let url = resolvedURL else {
             return nil
         }
         lock.withLock {
-            securityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                securityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             securityScopedURL = url
+            didStartSecurityScope = startedScope
         }
         return url
     }
@@ -72,17 +115,29 @@ public final class LocalTokenParser: @unchecked Sendable {
             .appendingPathComponent("antigravity", isDirectory: true)
     }
 
-    /// Persists a user-selected Security-Scoped Bookmark for `~/.gemini/antigravity` under App Sandbox.
+    /// Persists a user-selected bookmark for `~/.gemini/antigravity` (using security scope when sandboxed).
     public func saveAuthorizedDirectoryBookmark(for url: URL) throws {
-        let data = try url.bookmarkData(
-            options: [.withSecurityScope],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
+        let data: Data
+        if Self.isSandboxed {
+            data = try url.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } else {
+            data = try url.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        }
         UserDefaults.standard.set(data, forKey: Self.bookmarkDefaultsKey)
         lock.withLock {
-            securityScopedURL?.stopAccessingSecurityScopedResource()
+            if didStartSecurityScope {
+                securityScopedURL?.stopAccessingSecurityScopedResource()
+            }
             securityScopedURL = nil
+            didStartSecurityScope = false
         }
     }
 

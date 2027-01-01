@@ -50,7 +50,7 @@ public struct DashboardProjectsView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(DashboardLayout.pagePadding)
         }
     }
 

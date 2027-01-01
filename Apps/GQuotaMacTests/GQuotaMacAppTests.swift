@@ -2545,6 +2545,108 @@ final class GQuotaMacAppTests: XCTestCase {
         )
     }
 
+    func testDashboardSettingsViewSignedInCloudModeFitsDefaultViewport() throws {
+        XCTAssertEqual(DashboardLayout.pagePadding, 16)
+
+        let tempDir = try makeTempDir()
+        let store = AppGroupSnapshotStore(overrideDirectoryURL: tempDir)
+        let vm = QuotaAppViewModel(
+            sessionStore: GoogleSessionStore(websiteDataStore: .nonPersistent()),
+            snapshotStore: store,
+            historyStore: UsageHistoryStore(baseDirectoryURL: tempDir.appendingPathComponent("History", isDirectory: true)),
+            geminiAdapter: StubGeminiFetcher(outcome: makeHealthyGeminiOutcome()),
+            antigravityAdapter: StubAntigravityFetcher(outcome: makeHealthyAntigravityOutcome()),
+            startSideEffects: false
+        )
+        let now = Date()
+        vm.applyBundleForTesting(
+            QuotaSnapshotBundle(
+                gemini: makeHealthyGeminiOutcome(now: now).snapshot,
+                antigravity: makeHealthyAntigravityOutcome(now: now).snapshot,
+                preferences: WidgetPreferences(
+                    style: .bars,
+                    theme: .system,
+                    displayMode: .remaining,
+                    showLocalTokens: true,
+                    syncCloudQuotas: true
+                ),
+                isSignedIn: true,
+                isGeminiSignedIn: true,
+                isAntigravitySignedIn: true,
+                updatedAt: now
+            )
+        )
+
+        let updater = AppUpdaterController(startUpdater: false, previewCanCheckForUpdates: true)
+        let launchAtLogin = LaunchAtLoginController(
+            manager: MockLaunchAtLoginManager(initialStatus: .enabled),
+            observeAppActivation: false
+        )
+
+        func measureHeight(cloudSyncEnabled: Bool, width: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+            if cloudSyncEnabled {
+                vm.applyCloudSyncStateForTesting(
+                    isEnabled: true,
+                    folderDisplayPath: "iCloud Drive",
+                    lastSyncedAt: now.addingTimeInterval(-12 * 60),
+                    errorMessage: nil
+                )
+            } else {
+                vm.applyCloudSyncStateForTesting(isEnabled: false)
+            }
+            let hosting = NSHostingView(
+                rootView: DashboardSettingsView(
+                    viewModel: vm,
+                    updater: updater,
+                    launchAtLogin: launchAtLogin,
+                    initialViewportHeight: viewportHeight,
+                    onOpenSignIn: {},
+                    onSignOut: {}
+                )
+                .frame(width: width)
+                .environment(\.dashboardScrollEnabled, false)
+                .environment(\.gquotaLanguage, .zhHant)
+            )
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize.height
+        }
+
+        for cloudSyncEnabled in [false, true] {
+            for width in [CGFloat(800), CGFloat(960)] {
+                let h720 = measureHeight(cloudSyncEnabled: cloudSyncEnabled, width: width, viewportHeight: 720)
+                let h738 = measureHeight(cloudSyncEnabled: cloudSyncEnabled, width: width, viewportHeight: 738)
+                let h820 = measureHeight(cloudSyncEnabled: cloudSyncEnabled, width: width, viewportHeight: 820)
+                print("SETTINGS_HEIGHT cloudSync=\(cloudSyncEnabled) width=\(Int(width)) -> h720=\(h720) h738=\(h738) h820=\(h820)")
+
+                XCTAssertLessThanOrEqual(
+                    h720,
+                    720,
+                    "DashboardSettingsView (cloudSync=\(cloudSyncEnabled), width=\(width)) must fit inside 720pt toolbar-buffered viewport (got \(h720))"
+                )
+                XCTAssertLessThanOrEqual(
+                    h738,
+                    738,
+                    "DashboardSettingsView (cloudSync=\(cloudSyncEnabled), width=\(width)) must fit inside default 738pt viewport (got \(h738))"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    h738,
+                    645,
+                    "DashboardSettingsView (cloudSync=\(cloudSyncEnabled), width=\(width)) should fill default 738pt viewport without excessive bottom whitespace (got \(h738))"
+                )
+                XCTAssertGreaterThan(
+                    h820,
+                    h738,
+                    "DashboardSettingsView height should scale up smoothly at taller 820pt viewport"
+                )
+                XCTAssertLessThanOrEqual(
+                    h820,
+                    820,
+                    "DashboardSettingsView (cloudSync=\(cloudSyncEnabled), width=\(width)) must fit inside taller 820pt viewport (got \(h820))"
+                )
+            }
+        }
+    }
+
     func testShowInDockPreferencePersistenceAndAppDelegateLifecycle() throws {
         // 1. Default showInDock is true; launch opens Dashboard automatically, reopens on Dock click, and toggling persists
         let tempDir1 = try makeTempDir()

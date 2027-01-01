@@ -58,7 +58,7 @@ public struct DashboardSessionsView: View {
             if !data.hasAuthorizedLocalDirectory && data.sessions.isEmpty {
                 DashboardScrollContainer {
                     LocalDirectoryAuthBanner(language: lang, onAuthorize: onAuthorizeDirectory)
-                        .padding(20)
+                        .padding(DashboardLayout.pagePadding)
                 }
             } else {
                 let filtered = filteredSessions
@@ -173,7 +173,7 @@ public struct DashboardSessionsView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(16)
+                .padding(DashboardLayout.pagePadding)
                 .onChange(of: selectedSessionId) { _, _ in
                     isCallTimelineExpanded = false
                 }

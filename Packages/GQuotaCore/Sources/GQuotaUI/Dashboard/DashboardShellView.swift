@@ -98,6 +98,10 @@ public struct DashboardShellView<SettingsContent: View>: View {
         } detail: {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    Color.clear.frame(height: 0)
+                }
                 .background(DashboardPalette.canvasBackground(for: resolvedScheme))
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
