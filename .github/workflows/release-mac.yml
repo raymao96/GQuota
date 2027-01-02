@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       GH_TOKEN: ${{ github.token }}
 

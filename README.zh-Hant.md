@@ -32,41 +32,41 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_overview_light_zh_hant.png" alt="深度版 Dashboard - 即時概況（淺色）" width="460" /><br />
+      <img src="docs/previews/dashboard_overview_light_zh_hant.webp" alt="深度版 Dashboard - 即時概況（淺色）" width="460" /><br />
       <sub><b>即時概況（淺色）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_overview_breakeven_light_zh_hant.png" alt="深度版 Dashboard - 訂閱成本效益與回本分析" width="460" /><br />
+      <img src="docs/previews/dashboard_overview_breakeven_light_zh_hant.webp" alt="深度版 Dashboard - 訂閱成本效益與回本分析" width="460" /><br />
       <sub><b>訂閱成本效益與回本分析</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_quotas_resets_light_zh_hant.png" alt="深度版 Dashboard - 額度與重置" width="460" /><br />
+      <img src="docs/previews/dashboard_quotas_resets_light_zh_hant.webp" alt="深度版 Dashboard - 額度與重置" width="460" /><br />
       <sub><b>額度與重置（消耗曲線與重置紀錄）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_sessions_light_zh_hant.png" alt="深度版 Dashboard - 依工作階段" width="460" /><br />
+      <img src="docs/previews/dashboard_sessions_light_zh_hant.webp" alt="深度版 Dashboard - 依工作階段" width="460" /><br />
       <sub><b>依工作階段（工作內容摘要與呼叫明細）</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_models_light_en.png" alt="深度版 Dashboard - 依模型" width="460" /><br />
+      <img src="docs/previews/dashboard_models_light_en.webp" alt="深度版 Dashboard - 依模型" width="460" /><br />
       <sub><b>依模型（Token 與 API 金額分布）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_projects_light_zh_hans.png" alt="深度版 Dashboard - 依專案" width="460" /><br />
+      <img src="docs/previews/dashboard_projects_light_zh_hans.webp" alt="深度版 Dashboard - 依專案" width="460" /><br />
       <sub><b>依專案</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_daily_heatmap_dark_zh_hant.png" alt="深度版 Dashboard - 依日期熱力圖（深色）" width="460" /><br />
+      <img src="docs/previews/dashboard_daily_heatmap_dark_zh_hant.webp" alt="深度版 Dashboard - 依日期熱力圖（深色）" width="460" /><br />
       <sub><b>依日期 — 用量熱力圖（深色）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_monthly_dark_zh_hant.png" alt="深度版 Dashboard - 依月份（深色）" width="460" /><br />
+      <img src="docs/previews/dashboard_monthly_dark_zh_hant.webp" alt="深度版 Dashboard - 依月份（深色）" width="460" /><br />
       <sub><b>依月份（全年 12 個月統計）</b></sub>
     </td>
   </tr>
@@ -77,11 +77,11 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/menubar_popover_rings_dark_zh_hant.png" alt="選單列彈窗 - 圓環樣式（深色）" width="340" /><br />
+      <img src="docs/previews/menubar_popover_rings_dark_zh_hant.webp" alt="選單列彈窗 - 圓環樣式（深色）" width="340" /><br />
       <sub><b>選單列彈窗 — 圓環樣式（深色）</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/menubar_popover_bars_light_zh_hant.png" alt="選單列彈窗 - 進度條樣式（淺色）" width="340" /><br />
+      <img src="docs/previews/menubar_popover_bars_light_zh_hant.webp" alt="選單列彈窗 - 進度條樣式（淺色）" width="340" /><br />
       <sub><b>選單列彈窗 — 進度條樣式（淺色）</b></sub>
     </td>
   </tr>
