@@ -6,20 +6,20 @@
     <description>GQuota macOS updates</description>
     <language>en</language>
     <item>
+      <title>Version 2.3.1 (v2.3.1)</title>
+      <link>https://github.com/raymao96/GQuota/releases/tag/v2.3.1</link>
+      <sparkle:version>18</sparkle:version>
+      <sparkle:shortVersionString>2.3.1</sparkle:shortVersionString>
+      <pubDate>Sat, 02 Jan 2027 01:28:00 +0000</pubDate>
+      <enclosure url="https://github.com/raymao96/GQuota/releases/download/v2.3.1/GQuota-v2.3.1-macOS.zip" sparkle:edSignature="71WjjI9INNxLaUUR/W5R4vYvILrfmoLwQ0p22RLe3Ci94na24N9DH/BiR3ZX1Y2fm72WCv5aahn8fXcDeUWcDQ==" length="12281953" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 2.3.2 (v2.3.2)</title>
       <link>https://github.com/raymao96/GQuota/releases/tag/v2.3.2</link>
       <sparkle:version>17</sparkle:version>
       <sparkle:shortVersionString>2.3.2</sparkle:shortVersionString>
       <pubDate>Fri, 01 Jan 2027 16:07:06 +0000</pubDate>
       <enclosure url="https://github.com/raymao96/GQuota/releases/download/v2.3.2/GQuota-v2.3.2-macOS.zip" sparkle:edSignature="H37T7Q46JRVXROadAmDiYdY+VlIT/3+enumxgFE+Ks5D0pgV6xYc4RYiCt7cAQ+oYP6VZlIWnwpsIXqoaKPcDw==" length="12250327" type="application/octet-stream" />
-    </item>
-    <item>
-      <title>Version 2.3.1 (v2.3.1)</title>
-      <link>https://github.com/raymao96/GQuota/releases/tag/v2.3.1</link>
-      <sparkle:version>15</sparkle:version>
-      <sparkle:shortVersionString>2.3.1</sparkle:shortVersionString>
-      <pubDate>Fri, 01 Jan 2027 09:34:44 +0000</pubDate>
-      <enclosure url="https://github.com/raymao96/GQuota/releases/download/v2.3.1/GQuota-v2.3.1-macOS.zip" sparkle:edSignature="zqT/DbDqwbafyNfBL78gDgrVHijAl2fJ8yzrZEjWyP5uq8fJt9Ye8RxmLqgrn0GYuUtR9S1sJZO4LbRYuSlJBg==" length="12245572" type="application/octet-stream" />
     </item>
     <item>
       <title>Version 2.3.0 (v2.3.0)</title>
