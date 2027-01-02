@@ -305,7 +305,7 @@ final class PreviewRendererTests: XCTestCase {
         XCTAssertNotNil(templateImage)
         XCTAssertEqual(templateImage?.isTemplate, true)
 
-        // Dashboard Desktop Views (1180x760 deterministic mock data -> docs/previews/)
+        // Dashboard Desktop Views (1180x760 deterministic mock data -> .build/previews/)
         let dashLightZhHant = makeDashboardSampleData(now: now, theme: .light, language: .zhHant)
         let dashDarkZhHant = makeDashboardSampleData(now: now, theme: .dark, language: .zhHant)
         let dashLightEn = makeDashboardSampleData(now: now, theme: .light, language: .en)
@@ -731,8 +731,14 @@ final class PreviewRendererTests: XCTestCase {
             .deletingLastPathComponent() // GQuotaCore
             .deletingLastPathComponent() // Packages
             .deletingLastPathComponent() // repoRoot
+        if let customDir = ProcessInfo.processInfo.environment["GQUOTA_PREVIEW_OUTPUT_DIR"], !customDir.isEmpty {
+            if customDir.hasPrefix("/") {
+                return URL(fileURLWithPath: customDir, isDirectory: true)
+            }
+            return repoRoot.appendingPathComponent(customDir, isDirectory: true)
+        }
         return repoRoot
-            .appendingPathComponent("docs", isDirectory: true)
+            .appendingPathComponent(".build", isDirectory: true)
             .appendingPathComponent("previews", isDirectory: true)
     }
 

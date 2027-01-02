@@ -36,7 +36,7 @@
 ## 5. UI、多語系與預覽圖規範
 - **全面走 `GQuotaL10n`**：所有使用者可見文案（含按鈕、單位、Tooltip、無障礙標籤、Alert）皆必須使用 `GQuotaL10n`，並同步維護 `en`、`zh-Hant`、`zh-Hans` 三語系，**禁止**在 View 中硬編碼可見字串。
 - **繁體中文文案禁用詞**：禁止出現「池／雙池」、「歷史 xx」、破折號拼接標題、以及帶空白斜線的選單名稱。
-- **預覽圖與實機一致**：凡修改 `MenuBarPopoverContentView` 或 Dashboard 相關畫面，必須同步檢查並更新 `Packages/GQuotaCore/Tests/GQuotaCoreTests/PreviewRendererTests.swift`（傳入與實機一致的互動回呼如 `onOpenDashboard`），重新產出 `docs/previews/` 對應 PNG 截圖。
+- **預覽圖分流與輕量化**：凡修改 `MenuBarPopoverContentView` 或 Dashboard 相關畫面，應更新 `Packages/GQuotaCore/Tests/GQuotaCoreTests/PreviewRendererTests.swift`（傳入與實機一致的互動回呼如 `onOpenDashboard`），其產出的開發驗證截圖預設寫入已忽略的 `.build/previews/`，**禁止**將開發驗證用 PNG 提交進 Git。`docs/previews/` 僅保留 `README.md` 與 `README.zh-Hant.md` 實際引用的展示圖（採 `.webp` 格式），僅於需要更新文件展示圖時再轉換更新。
 
 ## 6. 隱私與安全紅線
 - Google Web Session Cookies 僅能儲存在本機，嚴禁上傳至任何遠端端點或寫入一般日誌。

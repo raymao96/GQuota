@@ -32,41 +32,41 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_overview_light_zh_hant.png" alt="Dashboard - Live Overview (Light)" width="460" /><br />
+      <img src="docs/previews/dashboard_overview_light_zh_hant.webp" alt="Dashboard - Live Overview (Light)" width="460" /><br />
       <sub><b>Live Overview (Light)</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_overview_breakeven_light_zh_hant.png" alt="Dashboard - Subscription Break-Even & ROI" width="460" /><br />
+      <img src="docs/previews/dashboard_overview_breakeven_light_zh_hant.webp" alt="Dashboard - Subscription Break-Even & ROI" width="460" /><br />
       <sub><b>Subscription Break-Even &amp; Cost ROI</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_quotas_resets_light_zh_hant.png" alt="Dashboard - Quotas & Resets" width="460" /><br />
+      <img src="docs/previews/dashboard_quotas_resets_light_zh_hant.webp" alt="Dashboard - Quotas & Resets" width="460" /><br />
       <sub><b>Quotas &amp; Resets</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_sessions_light_zh_hant.png" alt="Dashboard - By Session" width="460" /><br />
+      <img src="docs/previews/dashboard_sessions_light_zh_hant.webp" alt="Dashboard - By Session" width="460" /><br />
       <sub><b>By Session (Work Summary &amp; Call Timeline)</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_models_light_en.png" alt="Dashboard - By Model" width="460" /><br />
+      <img src="docs/previews/dashboard_models_light_en.webp" alt="Dashboard - By Model" width="460" /><br />
       <sub><b>By Model (Token &amp; API Cost Breakdown)</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_projects_light_zh_hans.png" alt="Dashboard - By Project" width="460" /><br />
+      <img src="docs/previews/dashboard_projects_light_zh_hans.webp" alt="Dashboard - By Project" width="460" /><br />
       <sub><b>By Project</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_daily_heatmap_dark_zh_hant.png" alt="Dashboard - By Day Heatmap (Dark)" width="460" /><br />
+      <img src="docs/previews/dashboard_daily_heatmap_dark_zh_hant.webp" alt="Dashboard - By Day Heatmap (Dark)" width="460" /><br />
       <sub><b>By Day — Usage Heatmap (Dark)</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/dashboard_monthly_dark_zh_hant.png" alt="Dashboard - By Month (Dark)" width="460" /><br />
+      <img src="docs/previews/dashboard_monthly_dark_zh_hant.webp" alt="Dashboard - By Month (Dark)" width="460" /><br />
       <sub><b>By Month (12-Month Breakdown)</b></sub>
     </td>
   </tr>
@@ -77,11 +77,11 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/previews/menubar_popover_rings_light.png" alt="Menu Bar Popover - Rings (Light)" width="340" /><br />
+      <img src="docs/previews/menubar_popover_rings_light.webp" alt="Menu Bar Popover - Rings (Light)" width="340" /><br />
       <sub><b>Menu Bar Popover — Rings (Light)</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/previews/menubar_popover_bars_dark.png" alt="Menu Bar Popover - Bars (Dark)" width="340" /><br />
+      <img src="docs/previews/menubar_popover_bars_dark.webp" alt="Menu Bar Popover - Bars (Dark)" width="340" /><br />
       <sub><b>Menu Bar Popover — Bars (Dark)</b></sub>
     </td>
   </tr>
